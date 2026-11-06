@@ -16,6 +16,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - Gap-filling (MILP, with alternatives).
 - Loop removal (CycleFreeFlux) and exchange summaries.
 - Linear MOMA and ROOM, alone and in deletion scans.
+- Production envelopes, phenotype phase planes and minimal media (least total uptake, or fewest uptakes as a MILP, with alternatives).
 - Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
 - Model quality checks (memote-style): mass and charge balance, stoichiometric consistency, energy-generating cycles, biomass weight and precursors, blocked reactions, dead ends, duplicates, annotation coverage.
 - Expression data: E-Flux, GIMME and iMAT.
@@ -28,7 +29,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 
 | Area | Methods |
 |---|---|
-| Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE |
+| Analyses | loopless FBA (MILP), geometric FBA, FASTCORE |
 | Expression data | E-Flux2 and SPOT as linear variants |
 | Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |

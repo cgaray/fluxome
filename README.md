@@ -5,7 +5,7 @@ Constraint-based metabolic modeling (FBA and friends) in Rust, on the pure-Rust 
 ```sh
 git config core.hooksPath .githooks       # once per clone: fmt + typos on commit, clippy on push
 cargo test --release                       # unit tests + tests/core.rs (e_coli_core, toy networks)
-cargo run --release -p fluxome-cli -- fba MODEL            # also info, pfba, fva, sample, delete, convert
+cargo run --release -p fluxome-cli -- fba MODEL            # also info, pfba, fva, sample, delete, envelope, plane, medium, convert
 cargo run --release -p fluxome-cli -- delete MODEL --lethal
 mdbook serve book --open                                  # the user guide
 cargo run --release -p fluxome --example fva_bench -- MODEL   # warm vs cold LP timing
@@ -75,7 +75,10 @@ toy.maximize("export")?;
   - `fva()` → `FvaResult`;
   - `deletions()` → `DeletionResult`, with `.reactions()`, `.only(..)`, `.pairs()` and `lethal(t)`;
   - `sample(n)` → `Samples` (OptGP), with `.fraction(..)`, `.thinning(..)`, `.seed(..)`; indexable by id, with `mean`, `std_dev`, `quantile`;
-  - `eflux(&expr)`, `gimme(&expr)` and `imat(&expr)` fit fluxes to gene expression (`Expression`), returning a `Solution`, `GimmeResult` and `ImatResult`.
+  - `eflux(&expr)`, `gimme(&expr)` and `imat(&expr)` fit fluxes to gene expression (`Expression`), returning a `Solution`, `GimmeResult` and `ImatResult`;
+  - `envelope(target)` → `EnvelopeResult` (production envelope), with `.x([..])`, `.points(n)`; rows of x, min, max and carbon yield;
+  - `phase_plane(x, y)` → `PhasePlaneResult`: the optimum, slopes and shadow prices over a 2-D grid;
+  - `minimal_medium()` → `Medium`, with `.growth(..)`, `.minimize_components()` (MILP), or `.alternatives(k)`.
 
   Everything but `fba` is configured with builder methods before `.run()`. FVA, deletions and sampling run in parallel. The objective cutoff relaxes the optimum by a relative 1e-9, so that fraction = 1 stays feasible.
 - **`FluxProblem` (`model.problem()`):** the LP kept between solves.

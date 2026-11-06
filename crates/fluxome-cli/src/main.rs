@@ -12,9 +12,12 @@ use std::process::ExitCode;
 use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use fluxome::expression::Combine;
-use fluxome::{Coverage, DeletionResult, Error, Expression, Model, Normalize, QualityReport, Samples, Solution, Solver, Verdict};
+use fluxome::{
+    Coverage, DeletionResult, EnvelopeResult, Error, Expression, Medium, Model, Normalize, PhasePlaneResult, QualityReport,
+    Samples, Solution, Solver, Verdict,
+};
 use serde_json::{Map, Value, json};
-use style::{Align, Style, Table, fields, num, short};
+use style::{Align, Style, Table, band_plot, fields, heat_map, num, short};
 
 #[derive(Parser)]
 #[command(name = "fluxome", version, about = "Constraint-based metabolic modeling", max_term_width = 100)]
@@ -193,6 +196,45 @@ enum Command {
         /// Keep the objective within this fraction of its optimum (default: unconstrained).
         #[arg(long)]
         fraction: Option<f64>,
+    },
+    /// Production envelope: a target flux's range along the objective or other fluxes.
+    Envelope {
+        #[command(flatten)]
+        input: Input,
+        /// The reaction whose range is computed, e.g. `EX_ac_e`.
+        target: String,
+        /// x axis reaction (default: the objective); repeat for a grid.
+        #[arg(long = "x", value_name = "REACTION")]
+        x: Vec<String>,
+        /// Points per x axis.
+        #[arg(long, default_value_t = 20)]
+        points: usize,
+    },
+    /// Phenotype phase plane: the optimum over a grid of two fluxes, e.g. glucose and oxygen uptake.
+    Plane {
+        #[command(flatten)]
+        input: Input,
+        /// First axis reaction.
+        x: String,
+        /// Second axis reaction.
+        y: String,
+        /// Points per axis.
+        #[arg(long, default_value_t = 20)]
+        points: usize,
+    },
+    /// Minimal medium: the least total uptake (or the fewest uptakes) that allows growth.
+    Medium {
+        #[command(flatten)]
+        input: Input,
+        /// The least objective value (growth rate) the medium must allow.
+        #[arg(long, default_value_t = 0.1)]
+        growth: f64,
+        /// Minimize the number of uptakes instead of the total uptake (a MILP).
+        #[arg(long)]
+        minimize_components: bool,
+        /// Up to this many alternative media with the fewest uptakes.
+        #[arg(long, value_name = "K")]
+        alternatives: Option<usize>,
     },
     /// Quality checks: balances, consistency, energy cycles, blocked
     /// reactions, annotations.
@@ -793,6 +835,170 @@ impl<W: Write> Out<W> {
         }
     }
 
+    fn envelope(&mut self, m: &Model, e: &EnvelopeResult) -> std::io::Result<()> {
+        let xs = e.x_ids();
+        let opt = |v: Option<f64>| v.map_or(Value::Null, |v| json!(v));
+        match self.format {
+            Format::Json => {
+                let points: Vec<Value> = e
+                    .iter()
+                    .map(|p| {
+                        json!({"x": p.x, "minimum": opt(p.min), "maximum": opt(p.max),
+                               "carbon_yield_minimum": opt(p.carbon_yield_min), "carbon_yield_maximum": opt(p.carbon_yield_max)})
+                    })
+                    .collect();
+                let out = json!({"target": e.target_id(), "x": xs, "carbon_sources": e.carbon_source_ids(), "points": points});
+                writeln!(self.w, "{out}")
+            }
+            Format::Tsv => {
+                let cell = |v: Option<f64>| v.map_or_else(|| "NA".into(), |v| v.to_string());
+                writeln!(self.w, "# target\t{}", e.target_id())?;
+                writeln!(self.w, "# carbon_sources\t{}", e.carbon_source_ids().join(","))?;
+                writeln!(self.w, "{}\tminimum\tmaximum\tcarbon_yield_minimum\tcarbon_yield_maximum", xs.join("\t"))?;
+                for p in e {
+                    let x: Vec<String> = p.x.iter().map(|v| v.to_string()).collect();
+                    let cells = [p.min, p.max, p.carbon_yield_min, p.carbon_yield_max].map(cell);
+                    writeln!(self.w, "{}\t{}", x.join("\t"), cells.join("\t"))?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                let sources = e.carbon_source_ids();
+                let mut rows = vec![("target", s.bold(e.target_id())), ("x", xs.join(" × "))];
+                if !sources.is_empty() {
+                    rows.push(("carbon from", sources.join(", ")));
+                }
+                write!(self.w, "{}", fields(s, &rows))?;
+                writeln!(self.w)?;
+                let yields = e.iter().any(|p| p.carbon_yield_max.is_some());
+                let mut header: Vec<(&str, Align)> = xs.iter().map(|x| (*x, Align::Right)).collect();
+                header.extend([("minimum", Align::Right), ("maximum", Align::Right)]);
+                if yields {
+                    header.push(("carbon yield", Align::Right));
+                }
+                let mut t = Table::new(&header);
+                let cell = |v: Option<f64>| v.map_or_else(|| s.dim("infeasible"), num);
+                for p in e {
+                    let mut row: Vec<String> = p.x.iter().map(|&v| num(v)).collect();
+                    row.extend([cell(p.min), cell(p.max)]);
+                    if yields {
+                        row.push(match (p.carbon_yield_min, p.carbon_yield_max) {
+                            (Some(a), Some(b)) if (a - b).abs() >= 5e-5 => format!("{} – {}", num(a), num(b)),
+                            (_, Some(b)) => num(b),
+                            _ => String::new(),
+                        });
+                    }
+                    t.row(row);
+                }
+                write!(self.w, "{}", t.render(s))?;
+                if let [x] = xs[..] {
+                    let band: Vec<(f64, Option<(f64, f64)>)> =
+                        e.iter().map(|p| (p.x[0], p.min.zip(p.max).filter(|(a, b)| a.is_finite() && b.is_finite()))).collect();
+                    writeln!(self.w)?;
+                    write!(self.w, "{}", band_plot(s, &band, e.target_id(), x))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn plane(&mut self, m: &Model, p: &PhasePlaneResult) -> std::io::Result<()> {
+        let [xa, xb] = p.x_ids();
+        let opt = |v: Option<f64>| v.map_or(Value::Null, |v| json!(v));
+        let finite = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
+        match self.format {
+            Format::Json => {
+                let points: Vec<Value> =
+                    p.iter().map(|q| json!({"x": q.x, "objective": opt(q.objective), "slopes": q.slopes.map(finite)})).collect();
+                writeln!(self.w, "{}", json!({"x": [xa, xb], "points": points}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "{xa}\t{xb}\tobjective\tslope_{xa}\tslope_{xb}")?;
+                for q in p {
+                    let z = q.objective.map_or_else(|| "NA".into(), |v| v.to_string());
+                    writeln!(self.w, "{}\t{}\t{z}\t{}\t{}", q.x[0], q.x[1], q.slopes[0], q.slopes[1])?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                let best = p.iter().filter_map(|q| q.objective.filter(|z| z.is_finite())).fold(f64::NEG_INFINITY, f64::max);
+                write!(self.w, "{}", fields(s, &[("axes", format!("{xa} × {xb}")), ("best", s.bold(&num(best)))]))?;
+                writeln!(self.w)?;
+                let (na, nb) = (p.axis(0).len(), p.axis(1).len());
+                let grid: Vec<Vec<Option<f64>>> = (0..na).map(|i| (0..nb).map(|j| p.at(i, j).objective).collect()).collect();
+                write!(self.w, "{}", heat_map(s, &grid, p.axis(0), p.axis(1), xa, xb))
+            }
+        }
+    }
+
+    fn media(&mut self, m: &Model, media: &[Medium], growth: f64, fewest: bool) -> std::io::Result<()> {
+        // the reactions of any of the media, in model order
+        let mut ids: Vec<usize> = media.iter().flat_map(|x| x.uptakes.iter().map(|u| u.0)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        match self.format {
+            Format::Json => {
+                let list: Vec<Value> = media
+                    .iter()
+                    .map(|x| {
+                        let uptakes: Map<String, Value> = x.iter().map(|(id, v)| (id.to_string(), json!(v))).collect();
+                        json!({"total": x.total(), "components": x.len(), "uptakes": uptakes})
+                    })
+                    .collect();
+                writeln!(self.w, "{}", json!({"growth": growth, "media": list}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "# growth\t{growth}")?;
+                let names: Vec<String> = (1..=media.len()).map(|k| format!("medium_{k}")).collect();
+                writeln!(self.w, "reaction\t{}", names.join("\t"))?;
+                for &j in &ids {
+                    let cells: Vec<String> = media.iter().map(|x| x[j].to_string()).collect();
+                    writeln!(self.w, "{}\t{}", m.reactions[j].id, cells.join("\t"))?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                let what = if fewest { "the number of uptakes" } else { "the total uptake" };
+                let mut rows = vec![("growth", format!("≥ {}", short(growth))), ("minimizes", what.to_string())];
+                if let [x] = media {
+                    rows.push(("components", s.bold(&x.len().to_string())));
+                    rows.push(("total uptake", num(x.total())));
+                } else {
+                    let size = media.first().map_or(0, Medium::len);
+                    rows.push(("media", format!("{} alternatives with {size} components", media.len())));
+                }
+                write!(self.w, "{}", fields(s, &rows))?;
+                writeln!(self.w)?;
+                let names: Vec<String> =
+                    if media.len() == 1 { vec!["uptake".into()] } else { (1..=media.len()).map(|k| format!("#{k}")).collect() };
+                let mut header = vec![("reaction", Align::Left)];
+                header.extend(names.iter().map(|n| (n.as_str(), Align::Right)));
+                header.push(("", Align::Left));
+                let mut t = Table::new(&header);
+                for &j in &ids {
+                    let r = &m.reactions[j];
+                    let mut row = vec![r.id.clone()];
+                    // trace elements import less than num's 4 decimals show
+                    let amount = |v: f64| if v < 5e-5 { format!("{v:.1e}") } else { num(v) };
+                    row.extend(media.iter().map(|x| if x.contains(j) { amount(x[j]) } else { String::new() }));
+                    let met = &m.metabolites[r.metabolites[0].0];
+                    row.push(s.dim(if met.name.is_empty() { &met.id } else { &met.name }));
+                    t.row(row);
+                }
+                write!(self.w, "{}", t.render(s))
+            }
+        }
+    }
+
     fn deletions(
         &mut self,
         m: &Model,
@@ -1059,6 +1265,28 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
             out.fluxes(&m, &r.solution, *all, &Report { fields, labels, column: Some("call"), coverage: Some(coverage) })?;
         }
+        Command::Envelope { input, target, x, points } => {
+            let m = read(input, err)?;
+            let mut envelope = m.envelope(target.as_str()).points(*points);
+            if !x.is_empty() {
+                envelope = envelope.x(x.iter().flat_map(|r| r.split(',')));
+            }
+            out.envelope(&m, &envelope.run()?)?;
+        }
+        Command::Plane { input, x, y, points } => {
+            let m = read(input, err)?;
+            out.plane(&m, &m.phase_plane(x.as_str(), y.as_str()).points(*points).run()?)?;
+        }
+        Command::Medium { input, growth, minimize_components, alternatives } => {
+            let m = read(input, err)?;
+            let search = m.minimal_medium().growth(*growth);
+            let (media, fewest) = match alternatives {
+                Some(k) => (search.alternatives(*k)?, true),
+                None if *minimize_components => (vec![search.minimize_components().run()?], true),
+                None => (vec![search.run()?], false),
+            };
+            out.media(&m, &media, *growth, fewest)?;
+        }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write(&m, path)?;
@@ -1127,6 +1355,9 @@ fn main() -> ExitCode {
         | Command::Eflux { input, .. }
         | Command::Gimme { input, .. }
         | Command::Imat { input, .. }
+        | Command::Envelope { input, .. }
+        | Command::Plane { input, .. }
+        | Command::Medium { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
     };
     let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };

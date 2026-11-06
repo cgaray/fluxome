@@ -13,6 +13,7 @@
 - [Gene and reaction deletions](guide/deletions.md)
 - [Gene expression](guide/expression.md)
 - [Dynamic FBA](guide/dfba.md)
+- [Envelopes and media](guide/envelopes.md)
 - [Extra constraints](guide/constraints.md)
 - [Model quality](guide/quality.md)
 - [Solvers](guide/solvers.md)
