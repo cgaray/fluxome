@@ -42,7 +42,7 @@ The report's `score()` is the mean of the scores.
   - The drains are ATP, GTP, CTP, UTP and ITP hydrolysis; NADH, NADPH, FADH2 and FMNH2 oxidation; the quinols; acetyl-CoA hydrolysis; and the proton gradient.
   - They are found by BiGG ids in the cytosol (`atp_c`, ...). A model with other ids is reported as untested.
 - **Biomass precursors.** Each biomass reactant gets a demand reaction, which is maximized alone in the model's medium.
-- **Blocked reactions** use [FVA](pfba-fva.md#flux-variability-analysis) over the whole feasible space (`fraction(0.0)`).
+- **Blocked reactions** use [FASTCC](expression.md#context-specific-models-fastcore). It finds the same reactions as FVA over the whole feasible space, with far fewer LPs.
 
 `check().flux(false)` skips the LP checks, for a quick look. The rest takes a fraction of a second even on Recon3D.
 

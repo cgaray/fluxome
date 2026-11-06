@@ -502,13 +502,15 @@ fn biomass_weight(m: &Model, roles: &Roles) -> Finding {
     Finding::new("biomass_weight", title).fraction(ok, total, summary).items(items)
 }
 
+/// FASTCC, which finds the same reactions as FVA over the whole feasible
+/// space with far fewer LPs.
 fn blocked_reactions(m: &Model, solver: Option<Solver>) -> Result<Finding, Error> {
-    let mut fva = m.fva().fraction(0.0);
+    let mut fastcc = m.fastcc();
     if let Some(s) = solver {
-        fva = fva.solver(s);
+        fastcc = fastcc.solver(s);
     }
-    let ranges = match fva.run() {
-        Ok(r) => r,
+    let consistent: std::collections::HashSet<String> = match fastcc.run() {
+        Ok(r) => r.into_iter().collect(),
         Err(e) if e.is_infeasible() => {
             return Ok(Finding::new("blocked_reactions", "Blocked reactions").fraction(
                 0,
@@ -518,8 +520,7 @@ fn blocked_reactions(m: &Model, solver: Option<Solver>) -> Result<Finding, Error
         }
         Err(e) => return Err(e),
     };
-    let blocked: Vec<String> =
-        ranges.iter().filter(|(_, lo, hi)| lo.abs() < 1e-9 && hi.abs() < 1e-9).map(|(id, _, _)| id.to_string()).collect();
+    let blocked: Vec<String> = m.reactions.iter().filter(|r| !consistent.contains(&r.id)).map(|r| r.id.clone()).collect();
     let n = m.num_reactions();
     let summary = format!("{} of {n} reactions can't carry flux in the medium", blocked.len());
     Ok(Finding::new("blocked_reactions", "Blocked reactions").fraction(n - blocked.len(), n, summary).items(blocked))
