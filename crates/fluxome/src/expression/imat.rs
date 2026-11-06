@@ -176,9 +176,10 @@ impl Imat<'_> {
             }
         }
         let big = |b: f64| b.clamp(-1e6, 1e6);
-        // (reaction, its indicator columns)
-        let mut highs: Vec<(usize, Vec<usize>)> = Vec::new();
-        let mut lows: Vec<(usize, usize)> = Vec::new();
+        // (reaction, its indicator columns; None if its call is decided
+        // by the flux ranges alone)
+        let mut highs: Vec<(usize, Option<Vec<usize>>)> = Vec::new();
+        let mut lows: Vec<(usize, Option<usize>)> = Vec::new();
         let mut objective = Vec::new();
         let mut binary = |p: &mut crate::FluxProblem| {
             let c = p.add_column(0.0..=1.0, 0.0).index();
@@ -190,6 +191,11 @@ impl Imat<'_> {
             let Some(x) = *x else { continue };
             let (lb, ub) = (big(reach[j].0), big(reach[j].1));
             if x >= high {
+                // always active in some direction: no choice to make
+                if lb >= eps || ub <= -eps {
+                    highs.push((j, None));
+                    continue;
+                }
                 let mut ys = Vec::new();
                 if ub >= eps {
                     let y = binary(&mut p);
@@ -201,8 +207,13 @@ impl Imat<'_> {
                     p.add_row(&[(j, 1.0), (y, ub + eps)], ..=ub);
                     ys.push(y);
                 }
-                highs.push((j, ys));
+                highs.push((j, Some(ys)));
             } else if x <= low {
+                // can never carry flux: inactive for free
+                if lb == 0.0 && ub == 0.0 {
+                    lows.push((j, None));
+                    continue;
+                }
                 let z = binary(&mut p);
                 if lb < 0.0 {
                     p.add_row(&[(j, 1.0), (z, lb)], lb..);
@@ -210,7 +221,7 @@ impl Imat<'_> {
                 if ub > 0.0 {
                     p.add_row(&[(j, 1.0), (z, ub)], ..=ub);
                 }
-                lows.push((j, z));
+                lows.push((j, Some(z)));
             }
         }
         p.set_column_objective(&objective, true);
@@ -225,8 +236,12 @@ impl Imat<'_> {
         Ok(ImatResult {
             high: highs.iter().map(|(j, _)| id(*j)).collect(),
             low: lows.iter().map(|(j, _)| id(*j)).collect(),
-            active: highs.iter().filter(|(_, ys)| ys.iter().any(|&y| on(y))).map(|(j, _)| id(*j)).collect(),
-            inactive: lows.iter().filter(|(_, z)| on(*z)).map(|(j, _)| id(*j)).collect(),
+            active: highs
+                .iter()
+                .filter(|(_, ys)| ys.as_ref().is_none_or(|ys| ys.iter().any(|&y| on(y))))
+                .map(|(j, _)| id(*j))
+                .collect(),
+            inactive: lows.iter().filter(|(_, z)| z.is_none_or(on)).map(|(j, _)| id(*j)).collect(),
             thresholds: (low, high),
             solution,
         })
