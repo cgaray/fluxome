@@ -42,3 +42,18 @@ fn remove_reactions_keeps_constraints_consistent() {
     assert!(m.require_reaction("PGK").is_err());
     assert_eq!(m.reactions[m.require_reaction("PYK").unwrap()].id, "PYK");
 }
+
+#[test]
+fn remove_constraints_keeps_ids_consistent() {
+    let mut m = ecoli();
+    m.constrain("a", [("PGK", -1.0), ("PYK", 1.0)], ..=12.0).unwrap();
+    m.constrain("b", [("PGI", 1.0)], ..=4.0).unwrap();
+    m.remove_constraints(["a"]).unwrap();
+    assert_eq!(m.constraints.len(), 1);
+    assert_eq!(m.require_constraint("b").unwrap(), 0);
+    assert!(m.require_constraint("a").is_err());
+    let capped = m.fba().unwrap();
+    assert!(capped.dual("b").is_ok());
+    m.remove_constraints(0..m.constraints.len()).unwrap();
+    assert!(m.fba().unwrap().objective > capped.objective);
+}

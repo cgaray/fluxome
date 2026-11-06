@@ -261,6 +261,22 @@ impl Model {
         Ok(())
     }
 
+    /// Removes constraints (ids or indices); `remove_constraints(0..n)`
+    /// removes them all.
+    pub fn remove_constraints<K: Key>(&mut self, constraints: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        let mut gone = vec![false; self.constraints.len()];
+        for c in constraints {
+            gone[self.require_constraint(c)?] = true;
+        }
+        let mut k = 0;
+        self.constraints.retain(|_| {
+            k += 1;
+            !gone[k - 1]
+        });
+        self.constraint_ids = Ids::from_iter("constraint", self.constraints.iter().map(|c| c.id.as_str()));
+        Ok(())
+    }
+
     /// Adds a constraint. Repeated reactions are summed and zero coefficients
     /// dropped.
     pub fn add_constraint(&mut self, mut constraint: Constraint) -> Result<usize, Error> {

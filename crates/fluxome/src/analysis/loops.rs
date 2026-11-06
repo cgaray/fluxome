@@ -72,6 +72,32 @@ pub(crate) fn cycle_free(p: &mut FluxProblem, model: &Model, v: &[f64], also_fix
     }
 }
 
+/// Which reactions can be part of an internal cycle: those that can carry
+/// flux with every boundary reaction closed (and positive lower bounds,
+/// such as maintenance, relaxed to 0). One FVA over the closed network.
+pub(crate) fn cyclic_reactions(model: &Model, solver: Option<Solver>) -> Result<Vec<bool>, Error> {
+    let mut closed = model.clone();
+    for r in &mut closed.reactions {
+        r.objective_coefficient = 0.0;
+        if r.is_boundary() {
+            r.lower_bound = 0.0;
+            r.upper_bound = 0.0;
+        } else {
+            r.lower_bound = r.lower_bound.min(0.0);
+            r.upper_bound = r.upper_bound.max(0.0);
+        }
+    }
+    // the model's own constraints may exclude the zero flux; cycles are a
+    // property of the network, so drop them here
+    closed.remove_constraints(0..model.constraints.len())?;
+    let mut fva = closed.fva().fraction(0.0);
+    if let Some(s) = solver {
+        fva = fva.solver(s);
+    }
+    let ranges = fva.run()?;
+    Ok(ranges.ranges.iter().map(|&(lo, hi)| lo < -1e-9 || hi > 1e-9).collect())
+}
+
 /// The model's problem with the loop law as a MILP (Schellenberger et al.
 /// 2011): every internal reaction gets a direction indicator `a` and an
 /// energy `G = sum_i S_ij mu_i` from free metabolite potentials `mu`, with
@@ -79,12 +105,16 @@ pub(crate) fn cycle_free(p: &mut FluxProblem, model: &Model, v: &[f64], also_fix
 /// idle. Potentials make every cycle impossible, since energies around a
 /// cycle sum to zero. Potentials replace the usual null-space basis, so
 /// none needs computing.
-pub(crate) fn loopless_problem(model: &Model, solver: Option<Solver>) -> Result<FluxProblem, Error> {
+///
+/// Only reactions in `cyclic` get the constraints: every cycle lies within
+/// the reactions that can carry flux with all exchanges closed, so the loop
+/// law on those alone excludes every cycle (as in LLC, Chan et al. 2017).
+pub(crate) fn loopless_problem(model: &Model, cyclic: &[bool], solver: Option<Solver>) -> Result<FluxProblem, Error> {
     let mut p = problem_for(model, solver)?;
     let mu: Vec<usize> = (0..model.num_metabolites()).map(|_| p.add_column(.., 0.0).index()).collect();
     let big = |b: f64| b.clamp(-1e4, 1e4);
     for (j, r) in model.reactions.iter().enumerate() {
-        if r.is_boundary() {
+        if r.is_boundary() || !cyclic[j] {
             continue;
         }
         let a = p.add_column(0.0..=1.0, 0.0).index();

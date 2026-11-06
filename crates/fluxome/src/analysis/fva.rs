@@ -9,7 +9,7 @@
 use std::ops::Index;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::analysis::loops::{cycle_free, loopless_problem};
+use crate::analysis::loops::{cycle_free, cyclic_reactions, loopless_problem};
 use crate::analysis::{keep_optimum, par_map, par_map_with, problem_for};
 use crate::ids::{Ids, Key};
 use crate::{Error, FluxProblem, Model, Solver};
@@ -137,12 +137,21 @@ fn loopless_extremes(
     fraction: f64,
     solver: Option<Solver>,
 ) -> Result<Vec<f64>, Error> {
+    let cyclic = cyclic_reactions(model, solver)?;
     let cff = problem_for(model, solver)?;
     let first: Vec<Option<f64>> = par_map_with(
         || (p.clone(), cff.clone()),
         tasks,
         |(p, cff), &(j, maximize)| -> Result<Option<f64>, Error> {
             p.set_column_objective(&[(j, 1.0)], maximize);
+            if !cyclic[j] {
+                // no cycle runs through j, so removing cycles can't change it
+                return match p.optimize() {
+                    Ok(z) => Ok(Some(z)),
+                    Err(e) if e.is_unbounded() => Ok(None),
+                    Err(e) => Err(e),
+                };
+            }
             let sol = match p.solve() {
                 Ok(s) => s,
                 Err(e) if e.is_unbounded() => return Ok(None),
@@ -158,7 +167,7 @@ fn loopless_extremes(
     let pending: Vec<usize> = (0..tasks.len()).filter(|&k| first[k].is_none()).collect();
     let mut out: Vec<f64> = first.iter().map(|z| z.unwrap_or(f64::NAN)).collect();
     if !pending.is_empty() {
-        let mut milp = loopless_problem(model, solver)?;
+        let mut milp = loopless_problem(model, &cyclic, solver)?;
         if fraction > 0.0 && optimum.is_finite() {
             keep_optimum(&mut milp, optimum, fraction)?;
         }
