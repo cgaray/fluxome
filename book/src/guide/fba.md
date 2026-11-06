@@ -1,0 +1,78 @@
+# Flux balance analysis
+
+```rust,noplayground
+let sol = model.fba()?;
+println!("growth {} /h, glucose {}", sol.objective, sol["EX_glc__D_e"]);
+```
+
+`fba` builds the LP of the model, with its bounds, constraints and objective, and solves it. The `Solution` it returns has:
+
+| | |
+|---|---|
+| `sol.objective` | the optimal value of the objective |
+| `sol["PGK"]`, `sol[3]` | a reaction's flux (panics if the id is unknown) |
+| `sol.flux("PGK")?` | the same, as a `Result` |
+| `sol.iter()` | `(id, flux)` for every reaction, in model order |
+| `sol.active()` | the same, only fluxes that aren't zero |
+| `sol.fluxes` | all fluxes as a `Vec<f64>`, in model order |
+| `sol.shadow_price("atp_c")?` | the dual of a metabolite's mass balance |
+| `sol.dual("pool")?` | the dual of an [extra constraint](constraints.md) |
+| `sol.reduced_cost("PGK")?` | a reaction's reduced cost |
+| `sol.total_flux()` | \\(\sum_j \lvert v_j \rvert\\), what [pFBA](pfba-fva.md) minimizes |
+
+FBA's optimal *value* is unique, but the *fluxes* usually aren't: many flux distributions reach the same growth rate. `fba` returns one of them, and which one depends on the solver's path. To pick a defined one, use [parsimonious FBA](pfba-fva.md#parsimonious-fba); to see how far each flux can vary, use [flux variability analysis](pfba-fva.md#flux-variability-analysis).
+
+## Shadow prices
+
+A metabolite's shadow price says how much the objective would change per unit of that metabolite supplied for free. The dual of an extra constraint likewise says what one more unit of capacity is worth. The values and signs are those reported by feasible for a problem in the model's sense. Check the sign convention on a case you know before relying on it.
+
+## Solving many variants
+
+Many studies solve the same network over and over, with only a few bounds changed: a growth curve over nutrient levels, a medium screen, a deletion scan. Building the LP once and re-solving it is much faster than calling `fba` each time. `model.problem()` gives that LP, a `FluxProblem`, which is kept between solves:
+
+```rust,noplayground
+{{#include ../../../crates/fluxome/examples/scan.rs:scan}}
+```
+
+```text
+glucose  oxygen  growth
+      2       0  infeasible
+      2       5  0.1210
+      2      20  0.1406
+      5       0  0.0594
+      5       5  0.2341
+      5      20  0.4156
+     10       0  0.2117
+     10       5  0.3916
+     10      20  0.8326
+```
+
+(`cargo run --release --example scan`)
+
+A `FluxProblem` keeps the optimal basis of each solve, and the next solve starts from it. After a small change, the solver typically needs only a few iterations.
+
+| Method | Does |
+|---|---|
+| `set_bounds("EX_o2_e", -5.0..=1000.0)?` | changes a reaction's bounds (any range form, as for reactions) |
+| `bounds("EX_o2_e")?` | reads them |
+| `maximize("ATPM")?`, `minimize(..)?`, `set_objective(terms, max)?` | changes the objective |
+| `solve()?`, `optimize()?` | solves, returning the `Solution` or only its objective |
+| `options_mut()` | feasible's solver options: time limits, tolerances, method |
+| `add_column`, `add_row` | auxiliary variables and rows for new analyses ([How it works](../how-it-works/lp.md)) |
+
+Adding rows or columns discards the stored basis, so add them once, before a series of solves. A `FluxProblem` can be cloned: one copy per thread is how fluxome parallelizes FVA and deletion scans.
+
+## When there is no solution
+
+```rust,noplayground
+match model.fba() {
+    Ok(sol) => { /* ... */ }
+    Err(e) if e.is_infeasible() => { /* no flux satisfies the bounds */ }
+    Err(e) if e.is_unbounded() => { /* the objective can grow without limit */ }
+    Err(e) => return Err(e),
+}
+```
+
+- **Infeasible** means no flux distribution satisfies all bounds and constraints. In the scan above, with 2 mmol/gDW/h of glucose and no oxygen, the cell can't even cover its fixed maintenance demand. That demand is the `ATPM` reaction, with a lower bound of 8.39 mmol ATP/gDW/h. Infeasibility like this is a biological answer, not an error.
+- **Unbounded** usually points to a modeling error: an uptake left open without limit, or a loop that creates energy from nothing.
+- **Stopped** (`Error::NotOptimal(Status::Stopped)`) means a time or iteration limit set in the options was hit.

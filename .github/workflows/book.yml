@@ -1,0 +1,34 @@
+name: Book
+
+# Builds the mdBook user guide (book/) whenever it or the examples it
+# includes change. ci.yml skips markdown-only changes, so this is the check
+# for the book's text.
+on:
+  push:
+    branches: [main]
+    paths: ["book/**", "crates/fluxome/examples/**", ".github/workflows/book.yml"]
+  pull_request:
+    paths: ["book/**", "crates/fluxome/examples/**", ".github/workflows/book.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook
+      # fails on a missing include or anchor
+      - run: mdbook build book 2>&1 | tee build.log; ! grep -q ERROR build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: book
+          path: book/book

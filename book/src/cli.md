@@ -1,0 +1,109 @@
+# Command line
+
+```text
+fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
+```
+
+`MODEL` is an SBML (`.xml`, `.sbml`) or COBRA JSON (`.json`) file.
+
+| Command | Does |
+|---|---|
+| `fluxome info MODEL` | size, objective and medium |
+| `fluxome fba MODEL` | [flux balance analysis](guide/fba.md); the reactions that carry flux, largest first (`--all` for every one) |
+| `fluxome pfba MODEL` | [parsimonious FBA](guide/pfba-fva.md#parsimonious-fba) (`--fraction`, `--all`) |
+| `fluxome fva MODEL [REACTION...]` | [flux ranges](guide/pfba-fva.md#flux-variability-analysis) of the given reactions, or all (`--fraction`) |
+| `fluxome delete MODEL [ID...]` | [gene deletions](guide/deletions.md), or reaction deletions with `--reactions`; every pair of the ids with `--pairs`; only the lethal ones with `--lethal` (below `--threshold`, default 0.01) |
+| `fluxome convert MODEL OUT.json` | write the model as COBRA JSON |
+
+Options for every command:
+
+| Option | Does |
+|---|---|
+| `--objective R1=c1,R2=c2` | replace the objective; a bare id means coefficient 1 |
+| `--minimize` | minimize the objective instead of maximizing it |
+| `--json` / `--tsv` | JSON, or tab-separated values |
+| `--color auto\|always\|never` | color in the terminal (`auto` also honors `NO_COLOR`) |
+
+Lists of ids can be separated by spaces or commas: `fluxome fva model.xml PGI PFK` and `fluxome fva model.xml PGI,PFK` are the same.
+
+## Three kinds of output
+
+**In a terminal**, fluxome writes for people: aligned tables, four decimals, and zeros as `0`. Only the reactions that matter are listed, and notes such as `uptake`, `fixed` or `lethal` are added:
+
+```text
+$ fluxome info e_coli_core.xml
+e_coli_core
+  95 reactions (20 boundary) · 72 metabolites · 137 genes · 2 compartments
+  objective  maximize BIOMASS_Ecoli_core_w_GAM
+  medium     EX_glc__D_e ≤ 10 · open: EX_co2_e, EX_h_e, EX_h2o_e, EX_nh4_e, EX_o2_e, EX_pi_e
+
+$ fluxome delete e_coli_core.xml b1779 b4025 b3916 b2276
+e_coli_core  maximize BIOMASS_Ecoli_core_w_GAM
+
+  wild type  0.8739
+
+  gene    objective   of wild type            knocks out
+  b1779           0           0.0%   lethal   GAPD
+  b4025      0.8632          98.8%            PGI
+  b3916      0.8739         100.0%            nothing
+  b2276      0.2117          24.2%            NADH16
+
+  1 of 4 deletions lethal (below 1% of the wild type)
+```
+
+The `medium` line lists the uptakes a model allows. An uptake limited below 1000 is shown with its limit. Those at 1000 or more (the COBRA convention for "unlimited") are listed as open.
+
+**Piped** into another program, or with `--tsv`, fluxome writes tab-separated values at full precision, every row included. Lines starting with `#` hold values such as the objective:
+
+```text
+$ fluxome fba e_coli_core.xml | head -4
+# objective	0.8739215069684302
+reaction	flux
+PFK	7.477381962160283
+PFL	0
+
+$ fluxome delete e_coli_core.xml b1779 b4025 | cat
+# wild_type	0.8739215069684302
+gene	objective	relative
+b1779	0	0
+b4025	0.863159552208418	0.9876854446604196
+```
+
+**With `--json`**, fluxome writes one JSON object:
+
+```text
+$ fluxome delete e_coli_core.xml b1779 --json
+{"wild_type":0.8739215069684302,"deletions":[{"ids":["b1779"],"objective":0.0,"relative":0.0,"lethal":true}]}
+
+$ fluxome fva e_coli_core.xml EX_glc__D_e --json
+{"optimum":0.8739215069684302,"fraction":1.0,"ranges":{"EX_glc__D_e":[-10.0,-9.999999989090668]}}
+```
+
+`fba` and `pfba` write `{"objective": …, "fluxes": {id: value, …}}`, and `pfba` adds `total_flux`. An infeasible deletion has `"objective": null`.
+
+## Errors
+
+Errors go to stderr with a `help:` line where fluxome can suggest something, and the exit status is 1:
+
+```text
+$ fluxome fva e_coli_core.xml pgk
+error: no reaction "pgk"
+  help: did you mean "PGK"?
+```
+
+Warnings from reading the model also go to stderr, at most five of them followed by a count, so they never mix with the results.
+
+## Examples
+
+The most acetate the cell can secrete, ignoring growth:
+
+```text
+$ fluxome fba e_coli_core.xml --objective EX_ac_e --tsv | head -1
+# objective	19.999999999999996
+```
+
+Converting SBML to JSON, for tools that read JSON or to see the model as fluxome reads it:
+
+```sh
+fluxome convert model.xml model.json
+```

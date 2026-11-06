@@ -1,0 +1,22 @@
+[book]
+title = "fluxome"
+description = "Constraint-based metabolic modeling in Rust"
+authors = ["Christopher Garay"]
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme/fluxome.css"]
+git-repository-icon = "fa-github"
+no-section-label = false
+smart-punctuation = true
+mathjax-support = true
+
+[output.html.fold]
+enable = true
+level = 1
+
+[output.html.search]
+limit-results = 20

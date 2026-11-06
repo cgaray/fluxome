@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fast checks on every commit (enable once per clone with
+# `git config core.hooksPath .githooks`). CI runs the same commands, so a
+# passing hook means those CI checks pass too. Skip once with --no-verify.
+set -e
+
+# only this workspace: `--all` would also check the feasible path dependency
+if ! cargo fmt --check -p fluxome -p fluxome-cli >/dev/null 2>&1; then
+    echo "pre-commit: code is not formatted; run: cargo fmt" >&2
+    exit 1
+fi
+
+if command -v typos >/dev/null 2>&1; then
+    typos || { echo "pre-commit: spelling errors (fix them, or run: typos --write-changes)" >&2; exit 1; }
+fi

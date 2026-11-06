@@ -1,0 +1,19 @@
+[package]
+name = "fluxome"
+description = "Constraint-based metabolic modeling (FBA and friends) on the feasible LP/MILP solver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["metabolism", "fba", "systems-biology", "sbml", "cobra"]
+categories = ["science"]
+
+[dependencies]
+feasible.workspace = true
+quick-xml = "0.42"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"

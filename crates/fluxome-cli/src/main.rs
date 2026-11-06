@@ -1,0 +1,521 @@
+//! `fluxome`: run analyses on a model file from the command line.
+//!
+//! Output is a readable table in a terminal, tab-separated values when piped
+//! (or with `--tsv`), and JSON with `--json`.
+
+mod style;
+
+use std::io::{BufWriter, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use fluxome::{DeletionResult, Error, Model, Solution};
+use serde_json::{Map, Value, json};
+use style::{Align, Style, Table, fields, num, short};
+
+#[derive(Parser)]
+#[command(name = "fluxome", version, about = "Constraint-based metabolic modeling", max_term_width = 100)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+    /// Write JSON.
+    #[arg(long, global = true, conflicts_with = "tsv")]
+    json: bool,
+    /// Write tab-separated values (the default when output is piped).
+    #[arg(long, global = true)]
+    tsv: bool,
+    /// When to use color in the terminal.
+    #[arg(long, global = true, value_enum, default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ColorChoice {
+    Auto,
+    Always,
+    Never,
+}
+
+/// The model file and changes to it, shared by all commands.
+#[derive(Args)]
+struct Input {
+    /// Model file: SBML (.xml, .sbml) or COBRA JSON (.json).
+    model: PathBuf,
+    /// Replace the objective, e.g. `EX_ac_e` or `ATPM=1,EX_o2_e=0.1`.
+    #[arg(long, value_name = "REACTION[=COEF],...")]
+    objective: Option<String>,
+    /// Minimize the objective instead of maximizing it.
+    #[arg(long)]
+    minimize: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Size, objective and medium of a model.
+    Info {
+        #[command(flatten)]
+        input: Input,
+    },
+    /// Flux balance analysis: an optimal flux distribution.
+    Fba {
+        #[command(flatten)]
+        input: Input,
+        /// List every reaction, not only those that carry flux.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Parsimonious FBA: the optimal fluxes with the least total flux.
+    Pfba {
+        #[command(flatten)]
+        input: Input,
+        /// Fraction of the optimum to keep.
+        #[arg(long, default_value_t = 1.0)]
+        fraction: f64,
+        /// List every reaction, not only those that carry flux.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Flux variability analysis: each reaction's flux range near the optimum.
+    Fva {
+        #[command(flatten)]
+        input: Input,
+        /// Reactions to analyze (default: all).
+        reactions: Vec<String>,
+        /// Fraction of the optimum to keep (0: the whole feasible space).
+        #[arg(long, default_value_t = 1.0)]
+        fraction: f64,
+    },
+    /// Delete genes (or reactions) one at a time, or in pairs, and re-optimize.
+    Delete {
+        #[command(flatten)]
+        input: Input,
+        /// Genes or reactions to delete (default: all).
+        ids: Vec<String>,
+        /// Delete reactions instead of genes.
+        #[arg(long)]
+        reactions: bool,
+        /// Delete every pair of the given ids.
+        #[arg(long)]
+        pairs: bool,
+        /// A deletion is lethal below this fraction of the wild type's objective.
+        #[arg(long, default_value_t = 0.01)]
+        threshold: f64,
+        /// List only lethal deletions.
+        #[arg(long)]
+        lethal: bool,
+    },
+    /// Write the model as COBRA JSON.
+    Convert {
+        #[command(flatten)]
+        input: Input,
+        /// Output file (.json).
+        out: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Pretty,
+    Tsv,
+    Json,
+}
+
+struct Out<W: Write> {
+    w: W,
+    format: Format,
+    style: Style,
+}
+
+fn read(input: &Input, err: Style) -> Result<Model, Error> {
+    let (mut model, warnings) = fluxome::io::read_with_warnings(&input.model)?;
+    const SHOWN: usize = 5;
+    for w in warnings.iter().take(SHOWN) {
+        eprintln!("{} {w}", err.yellow("warning:"));
+    }
+    if warnings.len() > SHOWN {
+        eprintln!("{} {} more warnings from reading the model", err.yellow("warning:"), warnings.len() - SHOWN);
+    }
+    if let Some(spec) = &input.objective {
+        let terms = spec
+            .split(',')
+            .map(|term| {
+                let (id, c) = term.split_once('=').unwrap_or((term, "1"));
+                let c = c.trim().parse::<f64>().map_err(|_| Error::Model(format!("bad coefficient in --objective {term:?}")))?;
+                Ok((id.trim().to_string(), c))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        model.set_objective(terms, !input.minimize)?;
+    } else if input.minimize {
+        model.maximize = false;
+    }
+    Ok(model)
+}
+
+/// `maximize BIOMASS_Ecoli_core_w_GAM`, or the weighted sum.
+fn objective_text(m: &Model) -> String {
+    let terms: Vec<String> = m
+        .reactions
+        .iter()
+        .filter(|r| r.objective_coefficient != 0.0)
+        .map(|r| if r.objective_coefficient == 1.0 { r.id.clone() } else { format!("{} {}", r.objective_coefficient, r.id) })
+        .collect();
+    let sense = if m.maximize { "maximize" } else { "minimize" };
+    if terms.is_empty() { format!("{sense} nothing (no objective)") } else { format!("{sense} {}", terms.join(" + ")) }
+}
+
+impl<W: Write> Out<W> {
+    /// The first lines of pretty output: model and objective.
+    fn title(&mut self, m: &Model, extra: &str) -> std::io::Result<()> {
+        let s = self.style;
+        writeln!(self.w, "{}  {}{extra}", s.bold(&m.id), s.dim(&objective_text(m)))
+    }
+
+    fn info(&mut self, m: &Model) -> std::io::Result<()> {
+        let boundary = m.reactions.iter().filter(|r| r.is_boundary()).count();
+        // open uptakes: boundary reactions that can run backwards (import)
+        let medium: Vec<(&str, f64)> = m
+            .reactions
+            .iter()
+            .filter(|r| r.is_boundary() && r.lower_bound < 0.0)
+            .map(|r| (r.id.as_str(), -r.lower_bound))
+            .collect();
+        match self.format {
+            Format::Json => {
+                let medium: Map<String, Value> = medium.iter().map(|(id, v)| (id.to_string(), json!(v))).collect();
+                writeln!(
+                    self.w,
+                    "{}",
+                    json!({"id": m.id, "metabolites": m.num_metabolites(), "reactions": m.num_reactions(),
+                       "boundary_reactions": boundary, "genes": m.num_genes(), "constraints": m.constraints.len(),
+                       "compartments": m.compartments.iter().map(|c| &c.id).collect::<Vec<_>>(),
+                       "objective": objective_text(m), "medium": medium})
+                )
+            }
+            Format::Tsv => {
+                writeln!(self.w, "id\t{}", m.id)?;
+                writeln!(self.w, "metabolites\t{}", m.num_metabolites())?;
+                writeln!(self.w, "reactions\t{}", m.num_reactions())?;
+                writeln!(self.w, "boundary_reactions\t{boundary}")?;
+                writeln!(self.w, "genes\t{}", m.num_genes())?;
+                writeln!(self.w, "constraints\t{}", m.constraints.len())?;
+                writeln!(self.w, "objective\t{}", objective_text(m))?;
+                for (id, v) in &medium {
+                    writeln!(self.w, "medium\t{id}\t{v}")?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                writeln!(
+                    self.w,
+                    "{}{}",
+                    s.bold(&m.id),
+                    if m.name.is_empty() { String::new() } else { format!("  {}", s.dim(&m.name)) }
+                )?;
+                let mut size = format!(
+                    "{} reactions ({boundary} boundary) · {} metabolites · {} genes · {} compartments",
+                    m.num_reactions(),
+                    m.num_metabolites(),
+                    m.num_genes(),
+                    m.compartments.len()
+                );
+                if !m.constraints.is_empty() {
+                    size += &format!(" · {} constraints", m.constraints.len());
+                }
+                writeln!(self.w, "  {size}")?;
+                // 1000 is the COBRA convention for "unlimited"
+                let (open, limited): (Vec<_>, Vec<_>) = medium.iter().partition(|(_, v)| *v >= 1000.0);
+                let mut uptakes: Vec<String> =
+                    limited.iter().map(|(id, v)| format!("{id} {}", s.dim(&format!("≤ {}", short(*v))))).collect();
+                if !open.is_empty() {
+                    let names: Vec<&str> = open.iter().map(|(id, _)| *id).collect();
+                    uptakes.push(format!("{} {}", s.dim("open:"), names.join(", ")));
+                }
+                let medium = if uptakes.is_empty() { "nothing can be taken up".into() } else { uptakes.join(" · ") };
+                write!(self.w, "{}", fields(s, &[("objective", objective_text(m)), ("medium", medium)]))
+            }
+        }
+    }
+
+    fn fluxes(&mut self, m: &Model, sol: &Solution, all: bool, total: Option<f64>) -> std::io::Result<()> {
+        match self.format {
+            Format::Json => {
+                let fluxes: Map<String, Value> = sol.iter().map(|(id, v)| (id.to_string(), json!(v))).collect();
+                let mut out = json!({"objective": sol.objective, "fluxes": fluxes});
+                if let Some(t) = total {
+                    out["total_flux"] = json!(t);
+                }
+                writeln!(self.w, "{out}")
+            }
+            Format::Tsv => {
+                writeln!(self.w, "# objective\t{}", sol.objective)?;
+                if let Some(t) = total {
+                    writeln!(self.w, "# total_flux\t{t}")?;
+                }
+                writeln!(self.w, "reaction\tflux")?;
+                for (id, v) in sol.iter() {
+                    writeln!(self.w, "{id}\t{v}")?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                let mut rows = vec![("objective", s.bold(&num(sol.objective)))];
+                if let Some(t) = total {
+                    rows.push(("total flux", num(t)));
+                }
+                write!(self.w, "{}", fields(s, &rows))?;
+                writeln!(self.w)?;
+                let mut rows: Vec<(&str, f64)> = if all { sol.iter().collect() } else { sol.active().collect() };
+                if !all {
+                    // largest fluxes first
+                    rows.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+                }
+                let mut t = Table::new(&[("reaction", Align::Left), ("flux", Align::Right), ("", Align::Left)]);
+                for (id, v) in &rows {
+                    let j = m.require_reaction(*id).unwrap();
+                    let note = if m.reactions[j].is_boundary() && *v < 0.0 { s.cyan("uptake") } else { String::new() };
+                    t.row(vec![id.to_string(), if v.abs() < 5e-5 { s.dim(&num(*v)) } else { num(*v) }, note]);
+                }
+                write!(self.w, "{}", t.render(s))?;
+                if !all {
+                    let note = format!("{} of {} reactions carry flux · --all lists every one", rows.len(), m.num_reactions());
+                    writeln!(self.w, "\n  {}", s.dim(&note))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn ranges(&mut self, m: &Model, r: &fluxome::FvaResult, fraction: f64) -> std::io::Result<()> {
+        match self.format {
+            Format::Json => {
+                let ranges: Map<String, Value> = r.iter().map(|(id, lo, hi)| (id.to_string(), json!([lo, hi]))).collect();
+                writeln!(self.w, "{}", json!({"optimum": r.optimum, "fraction": fraction, "ranges": ranges}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "# optimum\t{}", r.optimum)?;
+                writeln!(self.w, "reaction\tminimum\tmaximum")?;
+                for (id, lo, hi) in r.iter() {
+                    writeln!(self.w, "{id}\t{lo}\t{hi}")?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                let at = if fraction == 1.0 {
+                    "at the optimum".to_string()
+                } else {
+                    format!("within {}% of the optimum", 100.0 * fraction)
+                };
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                writeln!(self.w, "  {}  {}  {}", s.dim("optimum"), s.bold(&num(r.optimum)), s.dim(&format!("ranges {at}")))?;
+                writeln!(self.w)?;
+                let mut t = Table::new(&[
+                    ("reaction", Align::Left),
+                    ("minimum", Align::Right),
+                    ("maximum", Align::Right),
+                    ("", Align::Left),
+                ]);
+                for (id, lo, hi) in r.iter() {
+                    let note = if (hi - lo).abs() < 1e-6 * hi.abs().max(1.0) {
+                        s.dim("fixed")
+                    } else if lo < 0.0 && hi > 0.0 {
+                        s.dim("either direction")
+                    } else {
+                        String::new()
+                    };
+                    t.row(vec![id.to_string(), num(lo), num(hi), note]);
+                }
+                write!(self.w, "{}", t.render(s))
+            }
+        }
+    }
+
+    fn deletions(
+        &mut self,
+        m: &Model,
+        d: &DeletionResult,
+        genes: bool,
+        threshold: f64,
+        only_lethal: bool,
+    ) -> std::io::Result<()> {
+        let kind = if genes { "gene" } else { "reaction" };
+        let shown: Vec<&fluxome::Deletion> = d.iter().filter(|x| !only_lethal || x.is_lethal(threshold)).collect();
+        match self.format {
+            Format::Json => {
+                let rows: Vec<Value> = shown
+                    .iter()
+                    .map(|x| json!({"ids": x.ids, "objective": x.objective, "relative": x.relative, "lethal": x.is_lethal(threshold)}))
+                    .collect();
+                writeln!(self.w, "{}", json!({"wild_type": d.wild_type, "deletions": rows}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "# wild_type\t{}", d.wild_type)?;
+                writeln!(self.w, "{kind}\tobjective\trelative")?;
+                for x in shown {
+                    let z = x.objective.map_or_else(|| "infeasible".into(), |z| z.to_string());
+                    let r = x.relative.map_or_else(String::new, |r| r.to_string());
+                    writeln!(self.w, "{x}\t{z}\t{r}")?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                write!(self.w, "{}", fields(s, &[("wild type", s.bold(&num(d.wild_type)))]))?;
+                writeln!(self.w)?;
+                let header = if genes { "knocks out" } else { "" };
+                let mut t = Table::new(&[
+                    (kind, Align::Left),
+                    ("objective", Align::Right),
+                    ("of wild type", Align::Right),
+                    ("", Align::Left),
+                    (header, Align::Left),
+                ]);
+                for x in &shown {
+                    let (z, rel) = match (x.objective, x.relative) {
+                        (Some(z), Some(r)) => (num(z), format!("{:.1}%", 100.0 * r)),
+                        _ => ("infeasible".into(), String::new()),
+                    };
+                    let status = if x.is_lethal(threshold) { s.red("lethal") } else { String::new() };
+                    let affected = if genes {
+                        let names: Vec<&str> =
+                            m.reactions_disabled_by(&x.indices).iter().map(|&j| m.reactions[j].id.as_str()).collect();
+                        let mut text = names.iter().take(4).copied().collect::<Vec<_>>().join(" ");
+                        if names.len() > 4 {
+                            text += &format!(" +{}", names.len() - 4);
+                        }
+                        s.dim(if names.is_empty() { "nothing" } else { &text })
+                    } else {
+                        String::new()
+                    };
+                    t.row(vec![x.to_string(), z, rel, status, affected]);
+                }
+                write!(self.w, "{}", t.render(s))?;
+                let lethal = d.iter().filter(|x| x.is_lethal(threshold)).count();
+                let note = format!("{lethal} of {} deletions lethal (below {}% of the wild type)", d.len(), 100.0 * threshold);
+                writeln!(self.w, "\n  {}", s.dim(&note))
+            }
+        }
+    }
+}
+
+fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn std::error::Error>> {
+    match &cli.command {
+        Command::Info { input } => out.info(&read(input, err)?)?,
+        Command::Fba { input, all } => {
+            let m = read(input, err)?;
+            let sol = m.fba()?;
+            out.fluxes(&m, &sol, *all, None)?;
+        }
+        Command::Pfba { input, fraction, all } => {
+            let m = read(input, err)?;
+            let sol = m.pfba().fraction(*fraction).run()?;
+            out.fluxes(&m, &sol, *all, Some(sol.total_flux()))?;
+        }
+        Command::Fva { input, reactions, fraction } => {
+            let m = read(input, err)?;
+            let mut fva = m.fva().fraction(*fraction);
+            if !reactions.is_empty() {
+                fva = fva.reactions(reactions.iter().flat_map(|r| r.split(',')));
+            }
+            out.ranges(&m, &fva.run()?, *fraction)?;
+        }
+        Command::Delete { input, ids, reactions, pairs, threshold, lethal } => {
+            let m = read(input, err)?;
+            let mut scan = m.deletions();
+            if *reactions {
+                scan = scan.reactions();
+            }
+            if !ids.is_empty() {
+                scan = scan.only(ids.iter().flat_map(|r| r.split(',')));
+            } else if *pairs {
+                return Err("--pairs needs the ids to pair (all pairs of a genome-scale model is a very long scan)".into());
+            }
+            if *pairs {
+                scan = scan.pairs();
+            }
+            out.deletions(&m, &scan.run()?, !reactions, *threshold, *lethal)?;
+        }
+        Command::Convert { input, out: path } => {
+            let m = read(input, err)?;
+            fluxome::io::write_json(&m, path)?;
+            if out.format == Format::Pretty {
+                writeln!(out.w, "wrote {}", path.display())?;
+            }
+        }
+    }
+    out.w.flush()?;
+    Ok(())
+}
+
+/// The error, with a `help:` line where there is something to suggest.
+fn report(e: &(dyn std::error::Error + 'static), model: Option<&Path>, s: Style) {
+    match e.downcast_ref::<Error>() {
+        Some(Error::NotFound { kind, id, suggestion }) => {
+            eprintln!("{} no {kind} {id:?}", s.red("error:"));
+            match suggestion {
+                Some(x) => eprintln!("  {} did you mean {}?", s.cyan("help:"), s.bold(&format!("{x:?}"))),
+                None => {
+                    if let Some(m) = model {
+                        eprintln!("  {} `fluxome info {}` describes the model", s.cyan("help:"), m.display());
+                    }
+                }
+            }
+        }
+        Some(e) if e.is_infeasible() => {
+            eprintln!("{} {e}: no flux distribution satisfies the bounds", s.red("error:"));
+            eprintln!("  {} check the medium and fixed fluxes (such as maintenance) with `fluxome info`", s.cyan("help:"));
+        }
+        Some(e) if e.is_unbounded() => {
+            eprintln!("{} {e}: the objective can grow without limit", s.red("error:"));
+            eprintln!("  {} an uptake or internal cycle is unbounded; check for infinite bounds", s.cyan("help:"));
+        }
+        _ => eprintln!("{} {e}", s.red("error:")),
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let stdout = std::io::stdout();
+    let tty = stdout.is_terminal();
+    let color = |is_tty: bool| match cli.color {
+        ColorChoice::Always => true,
+        ColorChoice::Never => false,
+        ColorChoice::Auto => is_tty && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+    };
+    let format = if cli.json {
+        Format::Json
+    } else if cli.tsv || !tty {
+        Format::Tsv
+    } else {
+        Format::Pretty
+    };
+    let err_style = Style { color: color(std::io::stderr().is_terminal()) };
+    let model = match &cli.command {
+        Command::Info { input }
+        | Command::Fba { input, .. }
+        | Command::Pfba { input, .. }
+        | Command::Fva { input, .. }
+        | Command::Delete { input, .. }
+        | Command::Convert { input, .. } => input.model.clone(),
+    };
+    let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };
+    match run(cli, &mut out, err_style) {
+        Ok(()) => ExitCode::SUCCESS,
+        // e.g. piped into `head`
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) => {
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            report(e.as_ref(), Some(&model), err_style);
+            ExitCode::FAILURE
+        }
+    }
+}

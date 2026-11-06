@@ -1,0 +1,19 @@
+# cargo-deny: licenses and security advisories of dependencies (CI job "deny").
+[graph]
+all-features = true
+
+[licenses]
+# Zlib: foldhash (via hashbrown); Unicode-3.0: unicode-ident
+allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

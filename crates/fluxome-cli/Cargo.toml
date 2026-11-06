@@ -1,0 +1,22 @@
+[package]
+name = "fluxome-cli"
+description = "Command-line front end for fluxome"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["metabolism", "fba", "systems-biology", "sbml", "cli"]
+categories = ["science"]
+
+[[bin]]
+name = "fluxome"
+path = "src/main.rs"
+# shares its name with the `fluxome` library
+doc = false
+
+[dependencies]
+fluxome.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+serde_json = "1"

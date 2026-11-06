@@ -1,0 +1,351 @@
+//! The metabolic model: metabolites, reactions with sparse stoichiometry and
+//! flux bounds, genes and gene-reaction rules.
+//!
+//! Entities are stored in vectors and referred to by index. Ids are unique,
+//! and every method that names an entity takes an id or an index (see
+//! [`Key`]). Bounds of ±1000 are the COBRA convention for "unbounded" but
+//! are kept as written.
+
+use std::collections::BTreeMap;
+
+use feasible::IntoBounds;
+
+use crate::Error;
+use crate::gpr::{Expr, Gpr};
+use crate::ids::{Ids, Key};
+
+/// Cross-references by namespace, e.g. `"kegg.compound" => ["C00031"]`.
+pub type Annotation = BTreeMap<String, Vec<String>>;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Metabolite {
+    pub id: String,
+    pub name: String,
+    pub compartment: String,
+    pub formula: Option<String>,
+    pub charge: Option<i32>,
+    pub annotation: Annotation,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reaction {
+    pub id: String,
+    pub name: String,
+    /// `(metabolite index, coefficient)`, negative for substrates, without
+    /// zeros or repeated metabolites.
+    pub metabolites: Vec<(usize, f64)>,
+    pub lower_bound: f64,
+    pub upper_bound: f64,
+    pub objective_coefficient: f64,
+    pub gpr: Option<Gpr>,
+    pub subsystem: String,
+    pub annotation: Annotation,
+}
+
+impl Reaction {
+    pub fn is_reversible(&self) -> bool {
+        self.lower_bound < 0.0 && self.upper_bound > 0.0
+    }
+
+    /// A reaction with a single metabolite: an exchange, demand or sink.
+    pub fn is_boundary(&self) -> bool {
+        self.metabolites.len() == 1
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Gene {
+    pub id: String,
+    pub name: String,
+    pub annotation: Annotation,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Compartment {
+    pub id: String,
+    pub name: String,
+}
+
+/// A linear constraint on fluxes beyond mass balance:
+/// `lower <= sum c * v[reaction] <= upper`. Coupling constraints (COBRA
+/// Toolbox `C v <= d`), enzyme pools and SBML fbc user-defined constraints
+/// are of this form.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Constraint {
+    pub id: String,
+    pub name: String,
+    /// `(reaction index, coefficient)`, without zeros or repeated reactions.
+    pub reactions: Vec<(usize, f64)>,
+    pub lower_bound: f64,
+    pub upper_bound: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    pub compartments: Vec<Compartment>,
+    pub metabolites: Vec<Metabolite>,
+    pub reactions: Vec<Reaction>,
+    pub genes: Vec<Gene>,
+    pub constraints: Vec<Constraint>,
+    /// Maximize (true, the default for models read from files) or minimize
+    /// the reactions' objective coefficients.
+    pub maximize: bool,
+    met_ids: Ids,
+    rxn_ids: Ids,
+    gene_ids: Ids,
+    constraint_ids: Ids,
+}
+
+impl Default for Model {
+    fn default() -> Model {
+        Model::new("")
+    }
+}
+
+impl Model {
+    pub fn new(id: impl Into<String>) -> Model {
+        Model {
+            id: id.into(),
+            name: String::new(),
+            compartments: Vec::new(),
+            metabolites: Vec::new(),
+            reactions: Vec::new(),
+            genes: Vec::new(),
+            constraints: Vec::new(),
+            maximize: true,
+            met_ids: Ids::new("metabolite"),
+            rxn_ids: Ids::new("reaction"),
+            gene_ids: Ids::new("gene"),
+            constraint_ids: Ids::new("constraint"),
+        }
+    }
+
+    pub fn num_metabolites(&self) -> usize {
+        self.metabolites.len()
+    }
+
+    pub fn num_reactions(&self) -> usize {
+        self.reactions.len()
+    }
+
+    pub fn num_genes(&self) -> usize {
+        self.genes.len()
+    }
+
+    pub fn metabolite_index(&self, id: &str) -> Option<usize> {
+        self.met_ids.get(id)
+    }
+
+    pub fn reaction_index(&self, id: &str) -> Option<usize> {
+        self.rxn_ids.get(id)
+    }
+
+    pub fn gene_index(&self, id: &str) -> Option<usize> {
+        self.gene_ids.get(id)
+    }
+
+    pub fn constraint_index(&self, id: &str) -> Option<usize> {
+        self.constraint_ids.get(id)
+    }
+
+    /// The index of a reaction given by id or index; an unknown id's error
+    /// names the closest one.
+    pub fn require_reaction(&self, reaction: impl Key) -> Result<usize, Error> {
+        self.rxn_ids.require(reaction)
+    }
+
+    pub fn require_metabolite(&self, metabolite: impl Key) -> Result<usize, Error> {
+        self.met_ids.require(metabolite)
+    }
+
+    pub fn require_gene(&self, gene: impl Key) -> Result<usize, Error> {
+        self.gene_ids.require(gene)
+    }
+
+    pub fn require_constraint(&self, constraint: impl Key) -> Result<usize, Error> {
+        self.constraint_ids.require(constraint)
+    }
+
+    /// Reaction ids, in order.
+    pub fn reaction_ids(&self) -> &Ids {
+        &self.rxn_ids
+    }
+
+    pub fn metabolite_ids(&self) -> &Ids {
+        &self.met_ids
+    }
+
+    pub fn gene_ids(&self) -> &Ids {
+        &self.gene_ids
+    }
+
+    pub fn constraint_ids(&self) -> &Ids {
+        &self.constraint_ids
+    }
+
+    pub fn add_metabolite(&mut self, metabolite: Metabolite) -> Result<usize, Error> {
+        let i =
+            self.met_ids.push(&metabolite.id).ok_or_else(|| Error::Model(format!("duplicate metabolite {:?}", metabolite.id)))?;
+        self.metabolites.push(metabolite);
+        Ok(i)
+    }
+
+    pub fn add_gene(&mut self, gene: Gene) -> Result<usize, Error> {
+        let i = self.gene_ids.push(&gene.id).ok_or_else(|| Error::Model(format!("duplicate gene {:?}", gene.id)))?;
+        self.genes.push(gene);
+        Ok(i)
+    }
+
+    /// Index of gene `id`, adding it if missing.
+    pub fn gene_or_insert(&mut self, id: &str) -> usize {
+        match self.gene_index(id) {
+            Some(i) => i,
+            None => self.add_gene(Gene { id: id.into(), ..Default::default() }).unwrap(),
+        }
+    }
+
+    /// Adds a reaction. Its stoichiometry is normalized: repeated metabolites
+    /// are summed (SBML semantics) and zero coefficients dropped. To write a
+    /// reaction as an equation, use [`Model::reaction`].
+    pub fn add_reaction(&mut self, mut reaction: Reaction) -> Result<usize, Error> {
+        if self.rxn_ids.get(&reaction.id).is_some() {
+            return Err(Error::Model(format!("duplicate reaction {:?}", reaction.id)));
+        }
+        check_bounds("reaction", &reaction.id, reaction.lower_bound, reaction.upper_bound)?;
+        if let Some(&(m, _)) = reaction.metabolites.iter().find(|(m, _)| *m >= self.metabolites.len()) {
+            return Err(Error::Model(format!(
+                "reaction {:?} refers to metabolite index {m}, model has {}",
+                reaction.id,
+                self.metabolites.len()
+            )));
+        }
+        if let Some(g) = reaction.gpr.as_ref().and_then(|g| g.genes().into_iter().find(|&g| g >= self.genes.len())) {
+            return Err(Error::Model(format!("reaction {:?} refers to gene index {g}", reaction.id)));
+        }
+        reaction.metabolites = normalize(reaction.metabolites);
+        let j = self.rxn_ids.push(&reaction.id).unwrap();
+        self.reactions.push(reaction);
+        Ok(j)
+    }
+
+    /// Adds a constraint. Repeated reactions are summed and zero coefficients
+    /// dropped.
+    pub fn add_constraint(&mut self, mut constraint: Constraint) -> Result<usize, Error> {
+        if self.constraint_ids.get(&constraint.id).is_some() {
+            return Err(Error::Model(format!("duplicate constraint {:?}", constraint.id)));
+        }
+        if let Some(&(j, _)) = constraint.reactions.iter().find(|(j, _)| *j >= self.reactions.len()) {
+            return Err(Error::Model(format!(
+                "constraint {:?} refers to reaction index {j}, model has {}",
+                constraint.id,
+                self.reactions.len()
+            )));
+        }
+        check_bounds("constraint", &constraint.id, constraint.lower_bound, constraint.upper_bound)?;
+        constraint.reactions = normalize(constraint.reactions);
+        let k = self.constraint_ids.push(&constraint.id).unwrap();
+        self.constraints.push(constraint);
+        Ok(k)
+    }
+
+    /// Adds the constraint `bounds ∋ sum c * v[reaction]`, e.g.
+    /// `model.constrain("pool", [("PGK", -1.0), ("PYK", 1.0)], ..=12.0)`.
+    pub fn constrain<K: Key>(
+        &mut self,
+        id: &str,
+        terms: impl IntoIterator<Item = (K, f64)>,
+        bounds: impl IntoBounds,
+    ) -> Result<usize, Error> {
+        let reactions = terms.into_iter().map(|(r, c)| Ok((self.require_reaction(r)?, c))).collect::<Result<_, Error>>()?;
+        let (lower_bound, upper_bound) = bounds.into_bounds();
+        self.add_constraint(Constraint { id: id.into(), reactions, lower_bound, upper_bound, ..Default::default() })
+    }
+
+    /// Parses `rule` (`"b0001 and (b0002 or b0003)"`) and sets it as the
+    /// reaction's rule, adding genes the model doesn't have.
+    pub fn set_gene_rule(&mut self, reaction: impl Key, rule: &str) -> Result<(), Error> {
+        let j = self.require_reaction(reaction)?;
+        let expr = Expr::parse(rule).map_err(|message| Error::Gpr { rule: rule.into(), message })?;
+        let gpr = expr.map(|e| e.resolve(&mut |g| self.gene_or_insert(g)));
+        self.reactions[j].gpr = gpr;
+        Ok(())
+    }
+
+    /// Reaction `j`'s rule in COBRA syntax (empty if none).
+    pub fn gene_rule(&self, j: usize) -> String {
+        self.reactions[j].gpr.as_ref().map_or_else(String::new, |g| g.to_string_with(&|i| self.genes[i].id.clone()))
+    }
+
+    /// Objective coefficients by reaction.
+    pub fn objective(&self) -> Vec<f64> {
+        self.reactions.iter().map(|r| r.objective_coefficient).collect()
+    }
+
+    /// Replaces the objective with `(reaction, coefficient)` terms.
+    pub fn set_objective<K: Key>(&mut self, terms: impl IntoIterator<Item = (K, f64)>, maximize: bool) -> Result<(), Error> {
+        let terms: Vec<(usize, f64)> =
+            terms.into_iter().map(|(r, c)| Ok((self.require_reaction(r)?, c))).collect::<Result<_, Error>>()?;
+        for r in &mut self.reactions {
+            r.objective_coefficient = 0.0;
+        }
+        for (j, c) in terms {
+            self.reactions[j].objective_coefficient += c;
+        }
+        self.maximize = maximize;
+        Ok(())
+    }
+
+    /// Makes the objective to maximize one reaction's flux.
+    pub fn maximize(&mut self, reaction: impl Key) -> Result<(), Error> {
+        self.set_objective([(reaction, 1.0)], true)
+    }
+
+    /// Makes the objective to minimize one reaction's flux.
+    pub fn minimize(&mut self, reaction: impl Key) -> Result<(), Error> {
+        self.set_objective([(reaction, 1.0)], false)
+    }
+
+    /// The stoichiometric matrix by metabolite row: `(reaction index, coefficient)`.
+    pub fn stoichiometry_rows(&self) -> Vec<Vec<(usize, f64)>> {
+        let mut rows = vec![Vec::new(); self.metabolites.len()];
+        for (j, r) in self.reactions.iter().enumerate() {
+            for &(i, c) in &r.metabolites {
+                rows[i].push((j, c));
+            }
+        }
+        rows
+    }
+
+    /// Reactions whose rule fails when `knocked_out` genes are removed.
+    /// Reactions without a rule are never affected.
+    pub fn reactions_disabled_by(&self, knocked_out: &[usize]) -> Vec<usize> {
+        let active = |g: usize| !knocked_out.contains(&g);
+        self.reactions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.gpr.as_ref().is_some_and(|g| !g.is_active(&active)))
+            .map(|(j, _)| j)
+            .collect()
+    }
+}
+
+pub(crate) fn check_bounds(kind: &str, id: &str, lower: f64, upper: f64) -> Result<(), Error> {
+    if lower.is_nan() || upper.is_nan() || lower > upper || lower == f64::INFINITY || upper == f64::NEG_INFINITY {
+        return Err(Error::Model(format!("{kind} {id:?} has bounds [{lower}, {upper}]")));
+    }
+    Ok(())
+}
+
+fn normalize(mut terms: Vec<(usize, f64)>) -> Vec<(usize, f64)> {
+    let mut out: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
+    for (m, c) in terms.drain(..) {
+        match out.iter_mut().find(|(n, _)| *n == m) {
+            Some((_, d)) => *d += c,
+            None => out.push((m, c)),
+        }
+    }
+    out.retain(|(_, c)| *c != 0.0);
+    out
+}

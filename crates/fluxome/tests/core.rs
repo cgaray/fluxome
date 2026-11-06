@@ -1,0 +1,309 @@
+//! Analyses on BiGG's e_coli_core (tests/data, as downloaded from BiGG) and
+//! small hand-checked networks. Reference values are cobrapy's.
+
+use std::path::Path;
+
+use fluxome::{Error, Model, Reaction, io};
+
+const GROWTH: f64 = 0.8739215069684307;
+
+fn ecoli(ext: &str) -> Model {
+    fluxome::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/e_coli_core.{ext}"))).unwrap()
+}
+
+fn close(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol * b.abs().max(1.0)
+}
+
+#[test]
+fn reads_json_and_sbml_alike() {
+    let j = ecoli("json");
+    let s = ecoli("xml");
+    for m in [&j, &s] {
+        assert_eq!(m.num_reactions(), 95);
+        assert_eq!(m.num_metabolites(), 72);
+        assert_eq!(m.num_genes(), 137);
+        assert!(m.maximize);
+    }
+    for (a, b) in j.reactions.iter().zip(&s.reactions) {
+        assert_eq!(a.id, b.id);
+        assert_eq!((a.lower_bound, a.upper_bound), (b.lower_bound, b.upper_bound), "{}", a.id);
+        assert_eq!(a.objective_coefficient, b.objective_coefficient, "{}", a.id);
+        let named = |m: &Model, r: &Reaction| {
+            let mut v: Vec<(String, f64)> = r.metabolites.iter().map(|&(i, c)| (m.metabolites[i].id.clone(), c)).collect();
+            v.sort_by(|x, y| x.0.cmp(&y.0));
+            v
+        };
+        assert_eq!(named(&j, a), named(&s, b), "{}", a.id);
+    }
+    let pfk = j.require_reaction("PFK").unwrap();
+    assert_eq!(j.gene_rule(pfk), s.gene_rule(pfk));
+    let glc = &s.metabolites[s.require_metabolite("glc__D_e").unwrap()];
+    assert_eq!(glc.formula.as_deref(), Some("C6H12O6"));
+    assert_eq!(glc.charge, Some(0));
+    assert!(glc.annotation.contains_key("bigg.metabolite"));
+}
+
+#[test]
+fn json_round_trip() {
+    let m = ecoli("json");
+    let back = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+    assert_eq!(back.reactions, m.reactions);
+    assert_eq!(back.metabolites, m.metabolites);
+    assert_eq!(back.genes, m.genes);
+}
+
+#[test]
+fn unknown_ids_suggest_the_closest() {
+    let m = ecoli("json");
+    let err = m.require_reaction("pgk").unwrap_err();
+    assert!(matches!(&err, Error::NotFound { kind: "reaction", suggestion: Some(s), .. } if s == "PGK"), "{err}");
+    assert_eq!(err.to_string(), r#"no reaction "pgk" (did you mean "PGK"?)"#);
+    let err = m.fva().reactions(["EX_glc_D_e"]).run().unwrap_err();
+    assert!(err.to_string().contains(r#"did you mean "EX_glc__D_e"?"#), "{err}");
+    assert!(m.require_gene(1000).is_err());
+}
+
+#[test]
+fn ecoli_fba_and_pfba() {
+    for ext in ["json", "xml"] {
+        let m = ecoli(ext);
+        let sol = m.fba().unwrap();
+        assert!(close(sol.objective, GROWTH, 1e-7), "{}", sol.objective);
+        assert_eq!(sol["EX_glc__D_e"], sol[m.require_reaction("EX_glc__D_e").unwrap()]);
+        assert!(close(sol.flux("EX_glc__D_e").unwrap(), -10.0, 1e-9));
+        assert!(sol.flux("nope").is_err());
+        assert_eq!(sol.iter().len(), 95);
+        assert!(sol.active().all(|(_, v)| v.abs() > 1e-9));
+        assert!(sol.shadow_price("atp_c").is_ok());
+
+        let p = m.pfba().run().unwrap();
+        assert!(close(p.objective, GROWTH, 1e-7));
+        assert!(close(p.total_flux(), 518.4220855, 1e-6), "{}", p.total_flux());
+        let relaxed = m.pfba().fraction(0.5).run().unwrap();
+        assert!(relaxed.total_flux() < p.total_flux() && close(relaxed.objective, 0.5 * GROWTH, 1e-6));
+        assert!(m.pfba().fraction(1.5).run().is_err());
+    }
+}
+
+#[test]
+fn ecoli_fva() {
+    let m = ecoli("json");
+    let r = m.fva().run().unwrap();
+    let (lo, hi) = r["BIOMASS_Ecoli_core_w_GAM"];
+    assert!(close(lo, GROWTH, 1e-6) && close(hi, GROWTH, 1e-6));
+    // glucose uptake is pinned at the optimum
+    let (lo, hi) = r.range("EX_glc__D_e").unwrap();
+    assert!(close(lo, -10.0, 1e-6) && close(hi, -10.0, 1e-6), "{lo} {hi}");
+    // every range contains the (optimal) pFBA fluxes
+    let p = m.pfba().run().unwrap();
+    for (id, lo, hi) in r.iter() {
+        let v = p[id];
+        assert!(lo <= v + 1e-6 && v <= hi + 1e-6, "{id}: {v} not in [{lo}, {hi}]");
+    }
+
+    // the whole feasible space: FBA's optimum is the biomass maximum
+    let r0 = m.fva().fraction(0.0).reactions(["BIOMASS_Ecoli_core_w_GAM", "PGI"]).run().unwrap();
+    assert_eq!(r0.iter().len(), 2);
+    let (lo, hi) = r0["BIOMASS_Ecoli_core_w_GAM"];
+    assert!(close(hi, GROWTH, 1e-6) && lo.abs() < 1e-9);
+    assert!(r0.range("PFK").is_err());
+    assert!(m.fva().fraction(-0.1).run().is_err());
+}
+
+#[test]
+fn ecoli_deletions() {
+    let m = ecoli("json");
+    let genes = m.deletions().run().unwrap();
+    assert_eq!(genes.len(), 137);
+    assert!(close(genes.wild_type, GROWTH, 1e-9));
+    let growth = |id: &str| genes.get(id).unwrap().objective.unwrap_or(0.0);
+    // gapA (GAPD) is essential on glucose, pgi is not
+    assert!(growth("b1779").abs() < 1e-6);
+    assert!(growth("b4025") > 0.8 && growth("b4025") < GROWTH);
+    // aqpZ (b0875) has an isozyme, so H2Ot keeps running
+    assert!(close(growth("b0875"), GROWTH, 1e-6));
+    // cobrapy's seven essential genes
+    let mut essential: Vec<String> = genes.lethal(0.01).map(|d| d.to_string()).collect();
+    essential.sort();
+    assert_eq!(essential, ["b0720", "b1136", "b1779", "b2415", "b2416", "b2779", "b2926"]);
+
+    let rxns = m.deletions().reactions().only(["BIOMASS_Ecoli_core_w_GAM", "ATPM"]).run().unwrap();
+    assert!(rxns.get("BIOMASS_Ecoli_core_w_GAM").unwrap().is_lethal(0.01));
+    // without the maintenance drain the cell grows faster
+    assert!(rxns.get("ATPM").unwrap().relative.unwrap() > 1.0);
+
+    // isozymes: both PFK genes (b3916, b1723) must go for PFK to stop
+    let pfk = m.require_reaction("PFK").unwrap();
+    let pair = [m.require_gene("b3916").unwrap(), m.require_gene("b1723").unwrap()];
+    assert_eq!(m.reactions_disabled_by(&pair[..1]), Vec::<usize>::new());
+    assert_eq!(m.reactions_disabled_by(&pair), vec![pfk]);
+    let both = m.deletions().only(["b3916", "b1723", "b4025"]).pairs().run().unwrap();
+    assert_eq!(both.len(), 3);
+    assert_eq!(both.deletions[0].to_string(), "b3916+b1723");
+    assert!(m.deletions().only(["b9999"]).run().is_err());
+}
+
+/// A -> B directly, or through C in two steps; B is exported.
+fn toy() -> Model {
+    let mut m = Model::new("toy");
+    m.reaction("in", "-> a").unwrap().upper(10.0);
+    m.reaction("direct", "a -> b").unwrap();
+    m.reaction("via1", "a -> c").unwrap();
+    m.reaction("via2", "c -> b").unwrap();
+    m.reaction("out", "b ->").unwrap();
+    m.maximize("out").unwrap();
+    m
+}
+
+#[test]
+fn toy_network() {
+    let m = toy();
+    assert_eq!(m.fba().unwrap().objective, 10.0);
+    // pFBA takes the direct route: 10 in, 10 direct, 10 out
+    let p = m.pfba().run().unwrap();
+    assert!(close(p.total_flux(), 30.0, 1e-7), "{:?}", p.fluxes);
+    let r = m.fva().run().unwrap();
+    assert!(close(r["direct"].0, 0.0, 1e-7) && close(r["direct"].1, 10.0, 1e-7));
+    assert!(close(r["via1"].1, 10.0, 1e-7));
+    // at half the optimum, the export ranges over [5, 10]
+    let r = m.fva().fraction(0.5).run().unwrap();
+    assert!(close(r["out"].0, 5.0, 1e-7) && close(r["out"].1, 10.0, 1e-7), "{:?}", r["out"]);
+    // deleting "direct" leaves the detour
+    let d = m.deletions().reactions().only(["direct"]).run().unwrap();
+    assert!(close(d.deletions[0].objective.unwrap(), 10.0, 1e-7));
+    let d = m.deletions().reactions().only(["direct", "via1"]).pairs().run().unwrap();
+    assert!(d.deletions[0].objective.unwrap().abs() < 1e-7);
+
+    // a re-solved problem by id, with ranges
+    let mut lp = m.problem();
+    lp.set_bounds("in", ..=4.0).unwrap();
+    assert!(close(lp.optimize().unwrap(), 4.0, 1e-9));
+    assert!(lp.set_bounds("in", 5.0..=1.0).is_err());
+    lp.set_bounds("in", 0.0).unwrap();
+    lp.minimize("out").unwrap();
+    assert_eq!(lp.optimize().unwrap(), 0.0);
+}
+
+#[test]
+fn infeasible_and_unbounded() {
+    let mut m = toy();
+    m.reaction_mut("out").unwrap().lower(20.0);
+    let err = m.fba().unwrap_err();
+    assert!(err.is_infeasible() && !err.is_unbounded(), "{err}");
+
+    // equations default to bounds of ±1000; without them the export is unlimited
+    let mut m = toy();
+    for r in &mut m.reactions {
+        r.upper_bound = f64::INFINITY;
+    }
+    assert!(m.fba().unwrap_err().is_unbounded());
+    // FVA reports unbounded directions as infinite
+    let r = m.fva().fraction(0.0).reactions(["out"]).run().unwrap();
+    assert_eq!(r["out"], (0.0, f64::INFINITY));
+}
+
+#[test]
+fn constraints_limit_fluxes() {
+    // a shared capacity on both routes into b
+    let mut m = toy();
+    m.constrain("pool", [("direct", 1.0), ("via2", 1.0)], ..=4.0).unwrap();
+    let sol = m.fba().unwrap();
+    assert!(close(sol.objective, 4.0, 1e-9));
+    assert!(close(sol.dual("pool").unwrap().abs(), 1.0, 1e-9));
+    assert!(close(m.fva().run().unwrap()["in"].1, 4.0, 1e-7));
+
+    // on e_coli_core, a constraint on glucose uptake acts like its bound
+    let mut a = ecoli("json");
+    let mut b = a.clone();
+    b.reaction_mut("EX_glc__D_e").unwrap().lower(-5.0);
+    a.constrain("glc_cap", [("EX_glc__D_e", -1.0)], ..=5.0).unwrap();
+    let (za, zb) = (a.fba().unwrap().objective, b.fba().unwrap().objective);
+    assert!(close(za, zb, 1e-9) && za < 0.6 * GROWTH, "{za} {zb}");
+
+    // invalid constraints are rejected
+    assert!(a.constrain("bad", [("PGK", 1.0)], (1.0, 0.0)).is_err());
+    assert!(a.constrain("glc_cap", [("PGK", 1.0)], ..).is_err());
+    assert!(a.constrain("typo", [("PGKK", 1.0)], ..).is_err());
+
+    // JSON keeps them, infinite bounds included
+    let back = io::json::parse(&io::json::to_string(&a).unwrap()).unwrap();
+    assert_eq!(back.constraints, a.constraints);
+    assert!(!io::json::to_string(&ecoli("json")).unwrap().contains("\"constraints\""));
+}
+
+#[test]
+fn building_with_equations() {
+    let mut m = Model::new("toy");
+    m.reaction("uptake", "-> A").unwrap().upper(10.0);
+    m.reaction("direct", "A -> B").unwrap().rule("g1 or g2").unwrap();
+    m.reaction("detour", "2 A <=> C").unwrap().rule("g3 and g4").unwrap().name("two-step route");
+    m.reaction("join", "C -> 2 B").unwrap();
+    m.reaction("export", "B ->").unwrap();
+    m.maximize("export").unwrap();
+    assert_eq!(m.num_metabolites(), 3);
+    assert_eq!(m.num_genes(), 4);
+    assert_eq!(m.gene_rule(1), "g1 or g2");
+    assert_eq!(m.reactions[2].name, "two-step route");
+    assert_eq!(m.equation("detour").unwrap(), "2 A <=> C");
+    assert!(close(m.fba().unwrap().objective, 10.0, 1e-9));
+    // losing both isozymes leaves the detour
+    let d = m.deletions().only(["g1", "g2"]).pairs().run().unwrap();
+    assert!(close(d.deletions[0].objective.unwrap(), 10.0, 1e-7));
+    assert!(matches!(m.reaction("bad", "A + B"), Err(Error::Equation { .. })));
+    assert!(m.reaction("direct", "A -> B").is_err());
+    assert!(m.reaction_mut("direct").unwrap().rule("g1 or").is_err());
+}
+
+#[test]
+fn sbml_fbc_v3_constraints() {
+    let sbml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version3" level="3" version="2" fbc:required="false">
+  <model id="v3" fbc:strict="true">
+    <listOfCompartments><compartment id="c" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="M_a" compartment="c" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="zero" value="0" constant="true"/>
+      <parameter id="ub" value="1000" constant="true"/>
+      <parameter id="cap" value="3" constant="true"/>
+      <parameter id="w" value="0.5" constant="true"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="R_in" reversible="false" fbc:lowerFluxBound="zero" fbc:upperFluxBound="ub">
+        <listOfProducts><speciesReference species="M_a" stoichiometry="1" constant="true"/></listOfProducts>
+      </reaction>
+      <reaction id="R_out" reversible="false" fbc:lowerFluxBound="zero" fbc:upperFluxBound="ub">
+        <listOfReactants><speciesReference species="M_a" stoichiometry="1" constant="true"/></listOfReactants>
+      </reaction>
+    </listOfReactions>
+    <fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize">
+        <fbc:listOfFluxObjectives><fbc:fluxObjective fbc:reaction="R_out" fbc:coefficient="1"/></fbc:listOfFluxObjectives>
+      </fbc:objective>
+    </fbc:listOfObjectives>
+    <fbc:listOfUserDefinedConstraints>
+      <fbc:userDefinedConstraint fbc:id="pool" fbc:lowerBound="zero" fbc:upperBound="cap">
+        <fbc:listOfUserDefinedConstraintComponents>
+          <fbc:userDefinedConstraintComponent fbc:coefficient="w" fbc:variable="R_in" fbc:variableType="linear"/>
+        </fbc:listOfUserDefinedConstraintComponents>
+      </fbc:userDefinedConstraint>
+      <fbc:userDefinedConstraint fbc:id="quad" fbc:upperBound="cap">
+        <fbc:listOfUserDefinedConstraintComponents>
+          <fbc:userDefinedConstraintComponent fbc:coefficient="1" fbc:variable="R_in" fbc:variable2="R_out" fbc:variableType="quadratic"/>
+        </fbc:listOfUserDefinedConstraintComponents>
+      </fbc:userDefinedConstraint>
+    </fbc:listOfUserDefinedConstraints>
+  </model>
+</sbml>"#;
+    let read = io::sbml::parse_with(sbml, &Default::default()).unwrap();
+    let m = read.model;
+    assert_eq!(m.constraints.len(), 1);
+    let c = &m.constraints[0];
+    assert_eq!((c.id.as_str(), c.lower_bound, c.upper_bound), ("pool", 0.0, 3.0));
+    assert_eq!(c.reactions, vec![(m.require_reaction("in").unwrap(), 0.5)]);
+    assert!(read.warnings.iter().any(|w| w.contains("quad") && w.contains("quadratic")), "{:?}", read.warnings);
+    // 0.5 * in <= 3
+    assert!(close(m.fba().unwrap().objective, 6.0, 1e-9));
+}

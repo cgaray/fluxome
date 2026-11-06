@@ -1,0 +1,113 @@
+# fluxome
+
+Constraint-based metabolic modeling (FBA and friends) in Rust, on the pure-Rust [feasible](https://github.com/cgaray/feasible) LP/MILP solver. Built to power [eflux](../eflux). The plan is to move eflux-rs's model, SBML, GPR and LP code onto fluxome; that hasn't been done yet.
+
+```sh
+git config core.hooksPath .githooks       # once per clone: fmt + typos on commit, clippy on push
+cargo test --release                       # unit tests + tests/core.rs (e_coli_core, toy networks)
+cargo run --release -p fluxome-cli -- fba MODEL            # also info, pfba, fva, delete, convert
+cargo run --release -p fluxome-cli -- delete MODEL --lethal
+mdbook serve book --open                                  # the user guide
+cargo run --release -p fluxome --example fva_bench -- MODEL   # warm vs cold LP timing
+```
+
+| Path | Contents |
+|---|---|
+| `crates/fluxome` | The library. |
+| `crates/fluxome-cli` | The `fluxome` binary: `fluxome <command> MODEL`. It prints tables in a terminal, TSV when piped (or with `--tsv`), and JSON with `--json`; warnings and errors go to stderr. |
+| `crates/fluxome/tests/data` | BiGG `e_coli_core` (.json, .xml), downloaded from bigg.ucsd.edu. |
+| `book` | The user guide (mdBook): `mdbook serve book`. The capability survey is `book/src/design/capabilities.md`. |
+
+## CI/CD (`.github/`)
+
+Modeled on feasible's workflows.
+
+- **`ci.yml`**: runs on pushes to `main`, on pull requests (both skip markdown/docs-only changes), weekly against feasible `main`, and on demand.
+  - fmt (this workspace only: `--all` would also check feasible), plus clippy and rustdoc with `-D warnings`;
+  - spelling with typos (`_typos.toml` excludes the BiGG test models and allows terms like GAM);
+  - `cargo test --release` on Linux, macOS and Windows, with a CLI smoke test on e_coli_core;
+  - an MSRV job (Rust 1.88);
+  - cargo-deny for licenses and advisories (`deny.toml`).
+- **`release.yml`**: runs on a `v*` tag.
+  - It checks that the tag matches the `Cargo.toml` version and runs the tests.
+  - It builds `fluxome` for Linux x86_64 and arm64, macOS x86_64 and arm64, and Windows x86_64, and smoke-tests each binary on e_coli_core.
+  - It attaches `fluxome-<version>-<target>.tar.gz` (`.zip` on Windows) archives, each holding the binary, README and both licenses, plus a `SHA256SUMS` file, to a GitHub release.
+  - If `CARGO_REGISTRY_TOKEN` is set, it publishes `fluxome` and then `fluxome-cli` to crates.io. That needs `feasible` on crates.io first.
+- **Dependabot** updates GitHub Actions only. It can't resolve the path dependency on feasible, so update crates with `cargo update`.
+
+**Repository settings:** every job checks out feasible next to this repository, as `fluxome/` and `glpk-rs/` (the directory the path dependency names). Configure it with:
+- repository variables `FEASIBLE_REPO` (default `cgaray/feasible`) and `FEASIBLE_REF` (default `main`);
+- the secret `FEASIBLE_TOKEN`, needed only if feasible is private.
+
+Builds use `--locked`: commit `Cargo.lock`, and after feasible changes its version or dependencies, run `cargo update -p feasible`.
+
+**Git hooks** (`.githooks/`, enabled with `git config core.hooksPath .githooks`): `pre-commit` runs `cargo fmt --check` and, if installed, `typos`; `pre-push` runs clippy. These are the same commands CI runs.
+
+## Library (`crates/fluxome`)
+
+```rust
+let model = fluxome::read("e_coli_core.xml")?;
+let sol = model.fba()?;
+println!("{} {}", sol.objective, sol["EX_glc__D_e"]);
+let ranges = model.fva().fraction(0.9).reactions(["PGI", "PFK"]).run()?;
+let essential: Vec<String> = model.deletions().run()?.lethal(0.01).map(|d| d.to_string()).collect();
+
+let mut toy = fluxome::Model::new("toy");
+toy.reaction("uptake", "-> A")?.upper(10.0);
+toy.reaction("convert", "2 A <=> B")?.rule("g1 or g2")?;
+toy.reaction("export", "B ->")?;
+toy.maximize("export")?;
+```
+
+- **Ids:** everything that names an entity takes its id or index (`Key`). An unknown id gives `Error::NotFound` with the closest id as a suggestion.
+- **`Model`:** metabolites, reactions, genes, compartments and constraints, kept in public vectors.
+  - `reaction(id, equation)` parses `->`, `<-` and `<=>`, coefficients, and `fluxome[c]` compartments. It adds missing metabolites and returns a `ReactionMut` for chaining `.bounds(range)`, `.rule(..)`, `.name(..)` and so on.
+  - `constrain(id, terms, range)` adds linear rows beyond mass balance.
+  - Rules are `gpr::Gpr` trees over gene indices.
+- **`io`:**
+  - COBRA JSON, read and write, keeping the file's order. Constraints are an extension: a top-level `constraints` list, omitted when empty.
+  - SBML read: L2 COBRA notes, plus L3 fbc v1, v2 and v3 (bounds, `geneProductAssociation`, objectives, user-defined constraints).
+  - SBML ids are cleaned up as cobrapy does (strip `R_`/`M_`/`G_`, decode `__NN__`). Ids that would collide keep their original form, with a warning.
+- **Analyses (methods of `Model`):**
+  - `fba()` → `Solution`, indexable by id;
+  - `pfba()` → `Solution`, with `total_flux()`;
+  - `fva()` → `FvaResult`;
+  - `deletions()` → `DeletionResult`, with `.reactions()`, `.only(..)`, `.pairs()` and `lethal(t)`.
+
+  Everything but `fba` is configured with builder methods before `.run()`. FVA and deletions run in parallel. The objective cutoff relaxes the optimum by a relative 1e-9, so that fraction = 1 stays feasible.
+- **`FluxProblem` (`model.problem()`):** the LP kept between solves.
+  - Rows are the mass balances followed by the constraints; columns are the reactions, then any added columns.
+  - It warm-starts from the last basis. Adding rows or columns discards that basis, because feasible accepts only a basis of the same shape.
+  - It validates bounds before passing them to feasible, which panics on invalid bounds.
+
+## Verified
+
+- **e_coli_core** (JSON and SBML read identically):
+  - 95 reactions, 72 metabolites, 137 genes.
+  - Growth 0.8739215, pFBA total flux 518.42209, as in cobrapy.
+  - FVA ranges contain the pFBA fluxes; gapA (b1779) is lethal.
+- **eflux Dataset S1** (patched): loads with 874 metabolites, 1,108 reactions and 776 genes; growth 0.0016828, matching eflux's 0.0017/h.
+
+## Known issues
+
+- **Warm starts are slow on Dataset S1.** A warm-started feasible solve skips presolve, and there each iteration costs about 5× a presolved one. Per LP, warm (~14–20 ms) and cold (~15 ms) end up about equal, so FVA over 1,108 reactions takes ~14 s on 4 cores. On e_coli_core warm starts are 3.5× faster than cold. This is a feasible performance issue; see `examples/fva_bench.rs`.
+
+## Roadmap
+
+Priorities from `book/src/design/capabilities.md`:
+
+1. **Next (must):**
+   - Constraint rows on `Model` are done. Still to do: MAT C/d reading, and auxiliary variables at the model level (for now, analyses add them with `FluxProblem::add_column`).
+   - Loop removal (CycleFreeFlux, LP).
+   - QC core: mass/charge balance, blocked/dead-end/orphan, stoichiometric consistency (LP), energy-generating cycles, biomass 1 g/mmol and precursor production, duplicate reactions.
+   - GIMME.
+   - SBML groups and SBML writing.
+   - Migrate eflux-rs. Its legacy flags (coefficient assignment, `reversible` attribute over bounds, `findExcRxns` exchange detection) stay in eflux-rs.
+2. **Should:**
+   - Analyses: ll-FBA (MILP), linear MOMA, ROOM, geometric FBA, phase planes, minimal medium, FASTCORE/fastcc, gap-filling, OptGP/ACHR sampling.
+   - Omics: iMAT; E-Flux2 and SPOT as L1 variants.
+   - I/O: MAT, RAVEN YAML.
+   - QC: FROG reports (cross-check with cobrapy), annotation/SBO checks, network compression.
+3. **Later:** dFBA, TFA, tINIT/ftINIT, strain design (OptKnock, MCS, OptGene), community models, CHRR, ME/RBA (needs extended precision).
+
+QP-based methods (MOMA, E-Flux2, SPOT, MICOM) are planned as LP/MILP reformulations, since feasible has no QP.

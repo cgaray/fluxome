@@ -1,0 +1,12 @@
+version: 2
+# Actions only: Dependabot checks out this repository alone, so it can't
+# resolve the path dependency on feasible for cargo updates. Update crates
+# with `cargo update` locally.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,24 @@
+# Summary
+
+[Introduction](introduction.md)
+
+# User guide
+
+- [Getting started](getting-started.md)
+- [Models](guide/models.md)
+- [Model files](guide/files.md)
+- [Flux balance analysis](guide/fba.md)
+- [Parsimony and variability](guide/pfba-fva.md)
+- [Gene and reaction deletions](guide/deletions.md)
+- [Extra constraints](guide/constraints.md)
+- [Command line](cli.md)
+
+# How it works
+
+- [The flux-balance LP](how-it-works/lp.md)
+
+# Development
+
+- [Contributing](contributing.md)
+- [Roadmap](roadmap.md)
+- [Capability survey](design/capabilities.md)
