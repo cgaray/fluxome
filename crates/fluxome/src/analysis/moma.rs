@@ -125,7 +125,26 @@ impl Room<'_> {
     pub fn run(self) -> Result<Solution, Error> {
         let reference = reference_fluxes(self.model, self.reference)?;
         let mut p = room_problem(self.model, &reference, self.delta, self.epsilon, self.linear, self.solver)?;
-        solve_near(self.model, &mut p)
+        let sol = solve_near(self.model, &mut p)?;
+        if self.linear {
+            return Ok(sol);
+        }
+        // A MILP solver accepts an indicator within its integrality
+        // tolerance of 0 or 1, and through the big-M rows even 1e-6 lets an
+        // "unchanged" flux move by about 1e-3. Fix the rounded indicators
+        // and re-solve the LP, so the fluxes honor the windows exactly.
+        let n = self.model.num_reactions();
+        for y in n..2 * n {
+            let v = sol.values[y].round();
+            p.set_integer(y, false);
+            p.set_column_bounds(y, v, v);
+        }
+        match solve_near(self.model, &mut p) {
+            Ok(exact) => Ok(exact),
+            // rounding made it infeasible: the MILP's answer is the best we have
+            Err(e) if e.is_infeasible() => Ok(sol),
+            Err(e) => Err(e),
+        }
     }
 }
 
