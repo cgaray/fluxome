@@ -54,7 +54,7 @@ enum ColorChoice {
 /// The model file and changes to it, shared by all commands.
 #[derive(Args)]
 struct Input {
-    /// Model file: SBML (.xml, .sbml) or COBRA JSON (.json).
+    /// Model file: SBML (.xml, .sbml), COBRA JSON (.json) or COBRA Toolbox MATLAB (.mat).
     model: PathBuf,
     /// Replace the objective, e.g. `EX_ac_e` or `ATPM=1,EX_o2_e=0.1`.
     #[arg(long, value_name = "REACTION[=COEF],...")]
@@ -338,11 +338,11 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Write the model as COBRA JSON or SBML, by the output extension.
+    /// Write the model as COBRA JSON, SBML or a MATLAB file, by the output extension.
     Convert {
         #[command(flatten)]
         input: Input,
-        /// Output file (.json, .xml or .sbml).
+        /// Output file (.json, .xml, .sbml or .mat).
         out: PathBuf,
     },
 }

@@ -7,6 +7,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - COBRA JSON read/write.
 - SBML read: Level 2 COBRA notes, Level 3 fbc v1–v3, annotations, SBO terms, groups (subsystems).
 - SBML write: Level 3 fbc v2 (v3 with constraints), groups, annotations.
+- COBRA Toolbox `.mat` read and write (v5–v7, with coupling constraints), in pure Rust.
 - Gene-reaction rules.
 - Linear constraints beyond mass balance.
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
@@ -31,7 +32,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 |---|---|
 | Analyses | loopless FBA (MILP), geometric FBA, FASTCORE |
 | Expression data | E-Flux2 and SPOT as linear variants |
-| Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
+| Model files | RAVEN YAML; MAT v7.3 (HDF5) |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |
 | Further out | thermodynamic FBA, strain design, community models |
 

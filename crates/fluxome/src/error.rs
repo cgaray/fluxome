@@ -8,6 +8,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("SBML: {0}")]
     Sbml(String),
+    #[error("MAT-file: {0}")]
+    Mat(String),
     /// An id or index that the model doesn't have, with the closest id.
     #[error("no {kind} {id:?}{}", suggestion.as_ref().map(|s| format!(" (did you mean {s:?}?)")).unwrap_or_default())]
     NotFound { kind: &'static str, id: String, suggestion: Option<String> },

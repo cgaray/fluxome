@@ -4,7 +4,7 @@
 fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 ```
 
-`MODEL` is an SBML (`.xml`, `.sbml`) or COBRA JSON (`.json`) file.
+`MODEL` is an SBML (`.xml`, `.sbml`), COBRA JSON (`.json`) or COBRA Toolbox MATLAB (`.mat`) file.
 
 | Command | Does |
 |---|---|
@@ -20,7 +20,7 @@ fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 | `fluxome envelope MODEL TARGET` | [production envelope](guide/envelopes.md#production-envelopes) of `TARGET` along the objective, or along `--x REACTION` (repeat for a grid); `--points`, default 20; a table and, for one axis, a plot of the band |
 | `fluxome plane MODEL X Y` | [phenotype phase plane](guide/envelopes.md#phenotype-phase-planes): the optimum over a grid of two fluxes (`--points`, default 20), as a shaded map |
 | `fluxome medium MODEL` | [minimal medium](guide/envelopes.md#minimal-media) for `--growth` (default 0.1): the least total uptake, or the fewest uptakes with `--minimize-components`; up to K media with `--alternatives K` |
-| `fluxome convert MODEL OUT` | write the model as COBRA JSON (`.json`) or SBML (`.xml`, `.sbml`) |
+| `fluxome convert MODEL OUT` | write the model as COBRA JSON (`.json`), SBML (`.xml`, `.sbml`) or a COBRA Toolbox MATLAB file (`.mat`) |
 
 Options for every command:
 
@@ -114,4 +114,6 @@ Converting SBML to JSON, for tools that read JSON or to see the model as fluxome
 ```sh
 fluxome convert model.xml model.json
 fluxome convert model.json model.xml     # SBML Level 3 with fbc, as cobrapy writes it
+fluxome convert Recon3D.mat Recon3D.json # from the COBRA Toolbox
+fluxome convert model.json model.mat     # to the COBRA Toolbox
 ```

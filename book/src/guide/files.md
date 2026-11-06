@@ -5,9 +5,10 @@ let model = fluxome::read("model.xml")?;                         // by extension
 let (model, warnings) = fluxome::io::read_with_warnings("model.xml")?;
 fluxome::write(&model, "model.json")?;                           // by extension
 fluxome::io::write_sbml(&model, "model.xml")?;
+fluxome::write(&model, "model.mat")?;                            // COBRA Toolbox
 ```
 
-`fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, and `.xml` or `.sbml` for SBML. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text.
+`fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, `.xml` or `.sbml` for SBML, and `.mat` for COBRA Toolbox MATLAB files. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text. For MATLAB files, the bytes go to `io::mat::parse_with`, and `io::mat::to_bytes` gives them.
 
 ## COBRA JSON
 
@@ -81,3 +82,62 @@ for w in &read.warnings {
 }
 let model = read.model;
 ```
+
+## MATLAB (COBRA Toolbox)
+
+The COBRA Toolbox keeps a model as a MATLAB struct and saves it in a `.mat` file. VMH (Recon3D, AGORA, the whole-body models) and BiGG offer models in this form. fluxome reads and writes these files itself, without MATLAB, scipy or an HDF5 library.
+
+```rust,noplayground
+use fluxome::io::mat::{MatOptions, parse_with};
+
+let model = fluxome::read("Recon3D.mat")?;
+// a chosen variable, and ids as written
+let options = MatOptions { variable: Some("model".into()), rewrite_met_ids: false };
+let read = parse_with(&bytes, &options)?;
+for w in &read.warnings {
+    eprintln!("warning: {w}");
+}
+```
+
+**Versions.** MAT-file versions 5, 6 and 7 are read, compressed or not, in either byte order. Version 7.3 files are HDF5, and fluxome stops with an error naming the format. Re-save such a file in MATLAB with `save('model.mat', 'model', '-v7')`.
+
+**Which variable.** The model is the first struct that has `S`, `rxns` and `mets` fields, or the one named in `MatOptions::variable`. A file saved with `save(..., '-struct', 'model')`, whose variables are the fields themselves, works too.
+
+**Fields read:**
+
+| Model | Fields |
+|---|---|
+| Reactions | `rxns`, `S` (sparse or dense), `lb`, `ub`, `rxnNames`, `subSystems` |
+| Objective | `c`; maximized unless `osenseStr` is `'min'` or `osense` is 1 |
+| Gene rules | `grRules`, or else `rules` (`x(1) \| x(2) & x(3)`) with `genes` |
+| Metabolites | `mets`, `metNames`, `metFormulas`, `metCharges` (or `metCharge`) |
+| Compartments | `comps`, `compNames` and `metComps`; without `metComps`, the metabolite id's suffix: `atp[c]`, `atp(c)` or `atp_c` |
+| Genes | `genes`, `geneNames` |
+| Model | `modelID` (else the variable's name, else `description`), `modelName` (else `description`) |
+| Constraints | `C`, `d`, `dsense`, `ctrs`, `ctrNames` |
+| Annotations | `metKEGGID`, `metCHEBIID`, `metHMDBID`, `metInChIString`, `metMetaNetXID`, `rxnECNumbers`, `rxnKEGGID`, `rxnRheaID`, `geneEntrezID`, `geneUniprotID` and others, as in cobrapy |
+
+`rxns`, `mets`, `S`, `lb` and `ub` are required. Without `c`, the objective is zero, with a warning.
+
+**How a file becomes a model:**
+
+- **Metabolite ids:** `atp[c]` becomes `atp_c`, the form BiGG and fluxome's other formats use. If that would give two metabolites the same id, both keep their ids, with a warning. Turn this off with `MatOptions { rewrite_met_ids: false, .. }`. cobrapy 0.32 keeps `atp[c]`.
+- **Coupling constraints:** each row of `C v ⋚ d` becomes a [constraint](constraints.md). `dsense` gives the sense: `'L'` for ≤, `'G'` for ≥, `'E'` for =. Whole-body and community models store their coupling this way.
+- **`b` and `csense`** are checked and ignored: fluxome balances every metabolite, \(S v = 0\). A nonzero `b` or a `csense` other than `'E'` gives a warning. Extra variables (`E`, `evars`) are ignored with a warning too.
+- **Subsystems:** `subSystems` may be a cell of text or, as in Recon3D, a cell of cells. A reaction with several subsystems gets the first.
+- **Annotations:** the values of annotation fields are split at `", "`. EC numbers are split at spaces, commas and `or`. ChEBI and SBO ids that are bare numbers get their `CHEBI:` and `SBO:` prefixes. Field names are matched ignoring case, so `metChEBIID` works as well as `metCHEBIID`.
+- **Text:** ids lose surrounding spaces; names and other text are kept as written. Char data in UTF-16 and UTF-8 are both read.
+
+### Writing
+
+`write` with a `.mat` path, `io::write_mat` and `io::mat::to_bytes` write a compressed version 7 file, as MATLAB saves by default. `io::mat::to_bytes_uncompressed` writes version 6. The file has one struct variable, named after the model id if that is a valid MATLAB name and `model` otherwise, with these fields:
+
+- `mets`, `metNames`, `metFormulas`, `metCharges` (NaN where there is no charge), `comps`, `compNames`, `metComps`;
+- `genes`, `geneNames` (if any gene has a name);
+- `rxns`, `rxnNames`, `grRules`, `rules` (the `x(1) | x(2)` form, which many COBRA Toolbox functions use), `subSystems`;
+- `S` (sparse), `lb`, `ub`, `c`, `osenseStr`, `b` (zeros) and `csense` (all `'E'`);
+- annotation fields for the namespaces in the table above;
+- `C`, `d`, `dsense`, `ctrs`, `ctrNames` when the model has constraints. A constraint with both bounds finite and different becomes two rows, `id_lower` (≥) and `id_upper` (≤), which fluxome joins again on reading;
+- `modelID`, `modelName`, `description`.
+
+A written model reads back the same, apart from annotations in other namespaces, which are dropped, and the order of each reaction's metabolites, which follows `S`. cobrapy 0.32 reads the files; it ignores the coupling constraints.

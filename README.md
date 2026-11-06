@@ -69,6 +69,7 @@ toy.maximize("export")?;
   - SBML read: L2 COBRA notes, plus L3 fbc v1, v2 and v3 (bounds, `geneProductAssociation`, objectives, user-defined constraints) and groups (subsystems).
   - SBML write: L3V1 fbc v2 as cobrapy writes it (fbc v3 when the model has constraints), with groups, annotations and SBO terms; models round-trip.
   - SBML ids are cleaned up as cobrapy does (strip `R_`/`M_`/`G_`, decode `__NN__`). Ids that would collide keep their original form, with a warning.
+  - COBRA Toolbox MATLAB files (`.mat`, v5–v7, compressed or not; not v7.3/HDF5), read and write, in pure Rust: the model struct's fields, annotations, and coupling constraints (`C`, `d`, `dsense`). `atp[c]` metabolite ids become `atp_c`.
 - **Analyses (methods of `Model`):**
   - `fba()` → `Solution`, indexable by id;
   - `pfba()` → `Solution`, with `total_flux()`;
@@ -103,14 +104,14 @@ toy.maximize("export")?;
 Priorities from `book/src/design/capabilities.md`:
 
 1. **Next (must):**
-   - Constraint rows on `Model` are done. Still to do: MAT C/d reading, and auxiliary variables at the model level (for now, analyses add them with `FluxProblem::add_column`).
+   - Constraint rows on `Model` are done, and MAT `C`/`d` coupling is read and written. Still to do: auxiliary variables at the model level (for now, analyses add them with `FluxProblem::add_column`).
    - Loop removal (CycleFreeFlux, LP).
    - QC core: mass/charge balance, blocked/dead-end/orphan, stoichiometric consistency (LP), energy-generating cycles, biomass 1 g/mmol and precursor production, duplicate reactions.
    - Migrate eflux-rs. Its legacy flags (coefficient assignment, `reversible` attribute over bounds, `findExcRxns` exchange detection) stay in eflux-rs.
 2. **Should:**
    - Analyses: ll-FBA (MILP), linear MOMA, ROOM, geometric FBA, phase planes, minimal medium, FASTCORE/fastcc, gap-filling, OptGP/ACHR sampling.
    - Omics: E-Flux2 and SPOT as L1 variants.
-   - I/O: MAT, RAVEN YAML.
+   - I/O: RAVEN YAML, MAT v7.3 (HDF5).
    - QC: FROG reports (cross-check with cobrapy), annotation/SBO checks, network compression.
 3. **Later:** dFBA, TFA, tINIT/ftINIT, strain design (OptKnock, MCS, OptGene), community models, CHRR, ME/RBA (needs extended precision).
 
