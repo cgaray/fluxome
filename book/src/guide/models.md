@@ -89,7 +89,7 @@ A rule says which genes a reaction needs: `g1 or g2` for isozymes (either one su
 `not` is rejected, since no model format can represent it. A rule is stored as a `gpr::Gpr` tree over gene indices, and `model.gene_rule(j)` writes it back as text. There are two ways to evaluate one:
 
 - **Boolean**, for deletions: `model.reactions_disabled_by(&genes)` lists the reactions whose rules fail without those genes. Reactions without a rule are never disabled.
-- **Numeric**, for expression data: `gpr.eval(&value, and_op, or_op)` combines per-gene values. E-Flux uses `f64::min` for `and` (a complex is limited by its scarcest subunit) and `+` for `or` (isozymes add up). A gene for which `value` returns `None` is left out of its `and`/`or`.
+- **Numeric**, for expression data: `gpr.eval(&value, and_op, or_op)` combines per-gene values. E-Flux uses `f64::min` for `and` (a complex is limited by its scarcest subunit) and `+` for `or` (isozymes add up). A gene for which `value` returns `None` is left out of its `and`/`or`. [Gene expression](expression.md) builds on this.
 
 ## Annotations
 

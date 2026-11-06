@@ -18,18 +18,18 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - Linear MOMA and ROOM, alone and in deletion scans.
 - Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
 - Model quality checks (memote-style): mass and charge balance, stoichiometric consistency, energy-generating cycles, biomass weight and precursors, blocked reactions, dead ends, duplicates, annotation coverage.
+- Expression data: E-Flux, GIMME and iMAT.
 
 ## Next
 
-- **GIMME** for expression data.
-- **eflux on fluxome:** move eflux-rs's model, SBML, rule and LP code onto fluxome. Its legacy behaviors stay in eflux-rs as options.
+- **eflux on fluxome:** move eflux-rs onto fluxome's model, SBML, rules, LP and E-Flux (`model.eflux`). Its legacy behaviors (uniform ±1 bounds, zero expression left unconstrained, the early exchange `break`) stay in eflux-rs as options.
 
 ## Later
 
 | Area | Methods |
 |---|---|
 | Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE |
-| Expression data | iMAT; E-Flux2 and SPOT as linear variants |
+| Expression data | E-Flux2 and SPOT as linear variants |
 | Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |
 | Further out | thermodynamic FBA, strain design, community models |
