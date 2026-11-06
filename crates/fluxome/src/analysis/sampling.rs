@@ -192,8 +192,10 @@ fn warmup(p: &FluxProblem, first: Vec<f64>) -> Result<Vec<Vec<f64>>, Error> {
             };
             note(&mut seen, &first);
             let mut points = Vec::new();
-            for &j in chunk {
-                for maximize in [false, true] {
+            // all minimizations, then all maximizations: consecutive LPs stay
+            // close (see FVA), unlike the two opposite extremes of a reaction
+            for maximize in [false, true] {
+                for &j in chunk {
                     if (maximize && seen[j].1) || (!maximize && seen[j].0) {
                         continue;
                     }
