@@ -2,9 +2,12 @@
 //! `Reaction`, `Metabolite` and `Gene` handles, which read and write the
 //! model they came from.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
-use fluxome::{Error, Model};
+use fluxome::{Error, FluxProblem, Model, Solution, Solver};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
@@ -24,12 +27,57 @@ use crate::{OrRaise, parse_solver};
 pub struct PyModel {
     pub(crate) inner: Model,
     saved: Vec<Model>,
+    /// The LP of the last `fba()`, keyed by a hash of everything but the
+    /// bounds and the objective, so repeated solves after bound or
+    /// objective changes warm-start (as cobrapy's `optimize` does).
+    lp: Mutex<Option<(u64, FluxProblem)>>,
 }
 
 impl From<Model> for PyModel {
     fn from(inner: Model) -> PyModel {
-        PyModel { inner, saved: Vec::new() }
+        PyModel { inner, saved: Vec::new(), lp: Mutex::new(None) }
     }
+}
+
+/// A hash of the LP's structure: sizes, stoichiometry, constraints and
+/// solver; not bounds or objective, which a cached problem updates.
+fn structure_key(m: &Model, solver: Option<Solver>) -> u64 {
+    let mut h = DefaultHasher::new();
+    solver.hash(&mut h);
+    (m.num_reactions(), m.num_metabolites(), m.constraints.len()).hash(&mut h);
+    for r in &m.reactions {
+        for &(i, c) in &r.metabolites {
+            (i, c.to_bits()).hash(&mut h);
+        }
+        usize::MAX.hash(&mut h);
+    }
+    for c in &m.constraints {
+        for &(j, a) in &c.reactions {
+            (j, a.to_bits()).hash(&mut h);
+        }
+        (c.lower_bound.to_bits(), c.upper_bound.to_bits()).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Brings a cached problem's bounds and objective up to date with `m`.
+fn sync(p: &mut FluxProblem, m: &Model) -> Result<(), Error> {
+    for (j, r) in m.reactions.iter().enumerate() {
+        if p.bounds(j)? != (r.lower_bound, r.upper_bound) {
+            p.set_bounds(j, (r.lower_bound, r.upper_bound))?;
+        }
+    }
+    let objective: Vec<(usize, f64)> = m
+        .reactions
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.objective_coefficient != 0.0)
+        .map(|(j, r)| (j, r.objective_coefficient))
+        .collect();
+    if p.objective() != objective || p.maximizing() != m.maximize {
+        p.set_column_objective(&objective, m.maximize);
+    }
+    Ok(())
 }
 
 /// `lower <= upper`, neither NaN, as fluxome requires.
@@ -273,10 +321,28 @@ impl PyModel {
     fn fba(&self, py: Python<'_>, solver: Option<&str>) -> PyResult<PySolution> {
         let solver = parse_solver(solver)?;
         let m = &self.inner;
+        let lp = &self.lp;
         let sol = py
-            .detach(|| match solver {
-                None => m.fba(),
-                Some(s) => m.problem_with(s)?.solve(),
+            .detach(|| -> Result<Solution, Error> {
+                let key = structure_key(m, solver);
+                // another thread solving the same model: use a fresh LP
+                let Ok(mut cache) = lp.try_lock() else {
+                    return match solver {
+                        None => m.fba(),
+                        Some(s) => m.problem_with(s)?.solve(),
+                    };
+                };
+                match cache.as_mut() {
+                    Some((k, p)) if *k == key => sync(p, m)?,
+                    _ => {
+                        let p = match solver {
+                            None => m.problem(),
+                            Some(s) => m.problem_with(s)?,
+                        };
+                        *cache = Some((key, p));
+                    }
+                }
+                cache.as_mut().expect("just set").1.solve()
             })
             .or_raise()?;
         Ok(PySolution::new(sol, m))

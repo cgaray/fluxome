@@ -201,7 +201,8 @@ def test_fba(model):
     assert dict(sol) == fluxes
     assert set(sol.shadow_prices) == set(model.metabolites.ids())
     assert "PGK" in sol.reduced_costs
-    assert model.optimize().objective == sol.objective
+    # optimize() re-solves the cached LP warm: equal up to rounding
+    assert math.isclose(model.optimize().objective, sol.objective, rel_tol=1e-12)
 
 
 def test_infeasible_and_unbounded():
@@ -475,3 +476,19 @@ def test_without_numpy_and_pandas(model, monkeypatch):
         s.to_numpy()
     with pytest.raises(ImportError):
         model.fba().to_pandas()
+
+
+def test_repeated_fba_follows_changes(model):
+    # the LP is cached between fba() calls; bound, objective and structure
+    # changes must all reach it
+    base = model.fba().objective
+    model.reactions["EX_glc__D_e"].lower_bound = -5.0
+    lower = model.fba().objective
+    assert lower < base
+    model.reactions["EX_glc__D_e"].lower_bound = -10.0
+    assert math.isclose(model.fba().objective, base, rel_tol=1e-9)
+    model.objective = "ATPM"
+    assert math.isclose(model.fba()["ATPM"], model.fba().objective)
+    model.objective = "BIOMASS_Ecoli_core_w_GAM"
+    model.add_reaction("FREE_ATP", "adp_c + pi_c + h_c -> atp_c + h2o_c")
+    assert model.fba().objective > base

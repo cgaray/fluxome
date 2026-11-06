@@ -160,13 +160,13 @@ Every analysis releases the GIL while it solves, so other Python threads keep ru
 | e_coli_core | FVA (all reactions) | 1.8 ms | 23.5 ms | 4.51 s | 13x |
 | e_coli_core | single gene deletions | 2.8 ms | 45.5 ms | 3.52 s | 16x |
 | iML1515 | read (JSON) | 24.8 ms | 1.29 s | | 52x |
-| iML1515 | FBA | 59.9 ms | 19.3 ms | | 0.3x |
+| iML1515 | FBA (repeated) | 1.2 ms | 19.3 ms | | 16x |
 | iML1515 | FVA (all reactions) | 1.12 s | 54.31 s | 63.56 s | 48x |
 | iML1515 | single gene deletions | 527 ms | 18.55 s | 21.05 s | 35x |
 
 Both find the same objectives, the same total FVA range width (1989.9 and 80032.1), and the same lethal genes (7 and 196). Speedups compare with cobrapy's faster setting; on these models, cobrapy's worker processes cost more to start than they save.
 
-A repeated `model.fba()` builds and solves the LP from scratch each time, while cobrapy's `optimize()` re-solves an LP it keeps, starting from the last optimum. On an unchanged genome-scale model that makes cobrapy's repeat FBA faster. FVA, deletion scans and sampling keep their LPs and warm-start between solves.
+Like cobrapy's `optimize()`, `model.fba()` keeps its LP between calls. Changes to bounds and the objective are applied to the kept LP, which re-solves from the last optimum. Any other change, such as a new reaction, rebuilds it. The first FBA of iML1515 takes about 60 ms; each later one, about 1 ms. FVA, deletion scans and sampling keep their own LPs and warm-start between solves.
 
 ## From cobrapy
 
