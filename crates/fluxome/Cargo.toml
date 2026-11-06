@@ -12,6 +12,8 @@ categories = ["science"]
 
 [dependencies]
 feasible.workspace = true
+# MAT-file compression; the pure-Rust backend (miniz_oxide)
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 quick-xml = "0.42"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }

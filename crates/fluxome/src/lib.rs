@@ -23,9 +23,9 @@
 //!
 //! - [`Model`]: metabolites, reactions, genes, rules and constraints. Build
 //!   one in code with [`Model::reaction`]: `m.reaction("PGK", "3pg + atp <=> 13dpg + adp")?`.
-//! - [`io`]: COBRA JSON and SBML (read Level 2 COBRA notes and Level 3
-//!   fbc v1–v3; write Level 3 fbc); [`read`] and [`write()`] pick one by file
-//!   extension.
+//! - [`io`]: COBRA JSON, SBML (read Level 2 COBRA notes and Level 3
+//!   fbc v1–v3; write Level 3 fbc) and COBRA Toolbox MATLAB files; [`read`]
+//!   and [`write()`] pick one by file extension.
 //! - Analyses are methods of [`Model`]: [`Model::fba`], [`Model::pfba`],
 //!   [`Model::fva`], [`Model::deletions`], [`Model::sample`].
 //! - [`FluxProblem`]: the LP kept between solves, to change bounds or the
