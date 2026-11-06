@@ -677,7 +677,9 @@ impl PyModel {
     /// `high` carry flux (at least `epsilon`) and the most expressed at
     /// most `low` carry none (defaults: the 75th and 25th percentiles of
     /// the reaction values). A MILP; the model's objective isn't optimized.
-    #[pyo3(signature = (expression, low = None, high = None, epsilon = 1.0, and_ = "min", or_ = "sum", *, solver = None))]
+    /// `time_limit` (seconds) stops the search and keeps the best solution
+    /// found; `result.solution.status` is then `"feasible"`.
+    #[pyo3(signature = (expression, low = None, high = None, epsilon = 1.0, and_ = "min", or_ = "sum", *, time_limit = None, solver = None))]
     #[allow(clippy::too_many_arguments)]
     fn imat(
         &self,
@@ -688,6 +690,7 @@ impl PyModel {
         epsilon: f64,
         and_: &str,
         or_: &str,
+        time_limit: Option<f64>,
         solver: Option<&str>,
     ) -> PyResult<PyImat> {
         let solver = parse_solver(solver)?;
@@ -702,6 +705,9 @@ impl PyModel {
                 }
                 if let Some(h) = high {
                     i = i.high(h);
+                }
+                if let Some(t) = time_limit {
+                    i = i.time_limit(std::time::Duration::from_secs_f64(t));
                 }
                 if let Some(s) = solver {
                     i = i.solver(s);

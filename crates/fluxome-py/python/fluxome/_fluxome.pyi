@@ -185,6 +185,7 @@ class Model:
         and_: _Rule = "min",
         or_: _Rule = "sum",
         *,
+        time_limit: Optional[float] = None,
         solver: Optional[_Solver] = None,
     ) -> ImatResult: ...
     def envelope(

@@ -60,11 +60,12 @@ impl PySolution {
         self.inner.objective
     }
 
-    /// Always `"optimal"`: no optimum raises `Infeasible` or `Unbounded`
+    /// `"optimal"`, or `"feasible"` for the best solution of a MILP stopped
+    /// at its time limit. No solution raises `Infeasible` or `Unbounded`
     /// instead.
     #[getter]
     fn status(&self) -> &'static str {
-        "optimal"
+        if self.inner.optimal { "optimal" } else { "feasible" }
     }
 
     /// `{reaction id: flux}`, in model order.
