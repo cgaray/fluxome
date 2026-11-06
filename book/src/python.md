@@ -109,7 +109,8 @@ Each analysis is a method. The Rust builder settings are keyword arguments, and 
 |---|---|---|
 | `model.fba()` | `model.fba()?` | `Solution` |
 | `model.pfba(fraction=1.0)` | `model.pfba().fraction(..).run()?` | `Solution` |
-| `model.fva(reactions=None, fraction=1.0)` | `model.fva().reactions(..).fraction(..).run()?` | `FvaResult` |
+| `model.fva(reactions=None, fraction=1.0, loopless=False)` | `model.fva().reactions(..).fraction(..).loopless().run()?` | `FvaResult` |
+| `model.fastcc()`, `model.fastcore(core)` | `model.fastcc().run()?`, `model.fastcore(core).run()?` | `list[str]` of reaction ids |
 | `model.deletions(genes=None, reactions=False, pairs=False, method="fba")` | `model.deletions().only(..).reactions().pairs().moma().run()?` | `DeletionResult` |
 | `model.sample(n, thinning=100, seed=0, fraction=None)` | `model.sample(n).thinning(..).seed(..).fraction(..).run()?` | `Samples` |
 | `model.moma(reference)`, `model.room(reference, delta=0.03, epsilon=0.001, linear=False)` | `model.moma(&wt).run()?`, `model.room(&wt)...run()?` | `Solution` |
@@ -243,6 +244,7 @@ Like cobrapy's `optimize()`, `model.fba()` keeps its LP between calls. Changes t
 | `solution.fluxes["PGK"]` | `sol["PGK"]`, or `sol.to_pandas()["PGK"]` |
 | `cobra.flux_analysis.pfba(model)` | `model.pfba()` |
 | `flux_variability_analysis(model, fraction_of_optimum=0.9)` | `model.fva(fraction=0.9)`, `.to_pandas()` for the same `DataFrame` |
+| `flux_variability_analysis(model, loopless=True)` | `model.fva(loopless=True)` (exact) |
 | `single_gene_deletion(model)` | `model.deletions()` |
 | `double_gene_deletion(model, genes)` | `model.deletions(genes, pairs=True)` |
 | `single_reaction_deletion(model)` | `model.deletions(reactions=True)` |

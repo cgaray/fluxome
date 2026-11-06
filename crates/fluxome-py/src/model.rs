@@ -378,15 +378,26 @@ impl PyModel {
 
     /// Flux variability analysis: each reaction's `(min, max)` flux among
     /// the solutions within `fraction` of the optimum. `reactions` limits
-    /// it to some reactions. Runs in parallel.
-    #[pyo3(signature = (reactions = None, fraction = 1.0, *, solver = None))]
-    fn fva(&self, py: Python<'_>, reactions: Option<&Bound<'_, PyAny>>, fraction: f64, solver: Option<&str>) -> PyResult<PyFva> {
+    /// it to some reactions; `loopless=True` excludes ranges that only
+    /// internal cycles reach (exact; may solve MILPs). Runs in parallel.
+    #[pyo3(signature = (reactions = None, fraction = 1.0, *, loopless = false, solver = None))]
+    fn fva(
+        &self,
+        py: Python<'_>,
+        reactions: Option<&Bound<'_, PyAny>>,
+        fraction: f64,
+        loopless: bool,
+        solver: Option<&str>,
+    ) -> PyResult<PyFva> {
         let solver = parse_solver(solver)?;
         let reactions = reactions.map(ids_arg).transpose()?;
         let m = &self.inner;
         let r = py
             .detach(|| {
                 let mut f = m.fva().fraction(fraction);
+                if loopless {
+                    f = f.loopless();
+                }
                 if let Some(r) = reactions {
                     f = f.reactions(r);
                 }
@@ -881,6 +892,39 @@ impl PyModel {
         Ok(PyDfba { inner: r })
     }
 
+    /// FASTCC: the ids of the reactions that can carry flux.
+    #[pyo3(signature = (*, epsilon = 1e-4, solver = None))]
+    fn fastcc(&self, py: Python<'_>, epsilon: f64, solver: Option<&str>) -> PyResult<Vec<String>> {
+        let solver = parse_solver(solver)?;
+        let m = &self.inner;
+        py.detach(|| {
+            let mut f = m.fastcc().epsilon(epsilon);
+            if let Some(s) = solver {
+                f = f.solver(s);
+            }
+            f.run()
+        })
+        .or_raise()
+    }
+
+    /// FASTCORE: the ids of a small consistent subnetwork containing the
+    /// `core` reactions (ids or `Reaction`s). Run on a consistent model
+    /// (see `fastcc`).
+    #[pyo3(signature = (core, *, epsilon = 1e-4, solver = None))]
+    fn fastcore(&self, py: Python<'_>, core: &Bound<'_, PyAny>, epsilon: f64, solver: Option<&str>) -> PyResult<Vec<String>> {
+        let solver = parse_solver(solver)?;
+        let core = ids_arg(core)?;
+        let m = &self.inner;
+        py.detach(|| {
+            let mut f = m.fastcore(core).epsilon(epsilon);
+            if let Some(s) = solver {
+                f = f.solver(s);
+            }
+            f.run()
+        })
+        .or_raise()
+    }
+
     // ---- editing ----
 
     /// Removes reactions (ids or `Reaction`s). Metabolites and genes stay.
@@ -888,6 +932,12 @@ impl PyModel {
     fn remove_reactions(&mut self, reactions: &Bound<'_, PyAny>) -> PyResult<()> {
         let ids = ids_arg(reactions)?;
         self.inner.remove_reactions(ids).or_raise()
+    }
+
+    /// Removes constraints by id. Undone by `with model:`.
+    fn remove_constraints(&mut self, constraints: &Bound<'_, PyAny>) -> PyResult<()> {
+        let ids = ids_arg(constraints)?;
+        self.inner.remove_constraints(ids).or_raise()
     }
 
     /// The exchange reactions' ids: boundary reactions of the external

@@ -812,3 +812,18 @@ def test_dfba_pandas(model):
     df = model.dfba({"EX_glc__D_e": 15.0}, step=0.5, until=2.0).to_pandas()
     assert isinstance(df, pd.DataFrame) and df.index.name == "time"
     assert list(df.columns) == ["biomass", "growth", "EX_glc__D_e"] and list(df.index) == [0.0, 0.5, 1.0, 1.5, 2.0]
+
+
+def test_loopless_fva_and_fastcore(model):
+    plain = model.fva(fraction=0.0)
+    ll = model.fva(fraction=0.0, loopless=True)
+    assert plain["FRD7"][1] > 900
+    assert math.isclose(ll["FRD7"][1], 15.0411429, abs_tol=1e-5)
+    consistent = model.fastcc()
+    assert len(consistent) == len(model.reactions) - 8
+    with model:
+        model.remove_reactions([r for r in model.reactions.ids() if r not in consistent])
+        kept = model.fastcore(["PGK", "PYK", "BIOMASS_Ecoli_core_w_GAM"])
+        assert {"PGK", "PYK", "BIOMASS_Ecoli_core_w_GAM"} <= set(kept)
+        assert len(kept) < len(model.reactions)
+    assert len(model.reactions) == 95
