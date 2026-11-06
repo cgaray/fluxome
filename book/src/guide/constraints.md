@@ -55,6 +55,6 @@ Constraints of this kind include:
 
 Other COBRA JSON readers ignore the list.
 
-**SBML.** The fbc package's version 3 has `userDefinedConstraint`s, which fluxome reads as constraints. Their bounds and coefficients may be numbers or ids of parameters. A constraint with a quadratic term, or with a variable that isn't a reaction, is skipped with a warning.
+**SBML.** The fbc package's version 3 has `userDefinedConstraint`s, which fluxome reads as constraints. Their bounds and coefficients may be numbers or ids of parameters. A constraint with a quadratic term, or with a variable that isn't a reaction, is skipped with a warning. `write_sbml` writes a model's constraints this way, with bounds and coefficients as parameters, and switches the file to fbc version 3 only when there are constraints.
 
-> **Note** The element and attribute names fluxome reads follow libSBML's fbc v3 classes (`userDefinedConstraint`, `userDefinedConstraintComponent` with `coefficient`, `variable` and `variableType`). They haven't yet been checked against the published specification or a real fbc v3 file.
+> **Note** The element and attribute names follow libSBML's fbc v3 classes (`userDefinedConstraint`, `userDefinedConstraintComponent` with `coefficient`, `variable` and `variableType`). libSBML 5.21 reads and validates the files fluxome writes, but they haven't been checked against an fbc v3 file from another tool.

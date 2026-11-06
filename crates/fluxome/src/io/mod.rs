@@ -24,10 +24,27 @@ pub fn read_with_warnings(path: impl AsRef<Path>) -> Result<(Model, Vec<String>)
     }
 }
 
+/// Writes a model by file extension: `.json` (COBRA JSON), or `.xml`/`.sbml`
+/// (SBML Level 3 with fbc, see [`sbml::to_string`]).
+pub fn write(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
+    let path = path.as_ref();
+    match extension(path).as_str() {
+        "json" => write_json(model, path),
+        "xml" | "sbml" => write_sbml(model, path),
+        ext => Err(Error::Model(format!("unknown model file type {ext:?}"))),
+    }
+}
+
 /// Writes a model as COBRA JSON.
 pub fn write_json(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     std::fs::write(path, json::to_string(model)?).map_err(|e| Error::io(path, e))
+}
+
+/// Writes a model as SBML (see [`sbml::to_string`]).
+pub fn write_sbml(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
+    let path = path.as_ref();
+    std::fs::write(path, sbml::to_string(model)?).map_err(|e| Error::io(path, e))
 }
 
 fn extension(path: &Path) -> String {

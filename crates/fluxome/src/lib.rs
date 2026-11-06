@@ -20,8 +20,9 @@
 //!
 //! - [`Model`]: metabolites, reactions, genes, rules and constraints. Build
 //!   one in code with [`Model::reaction`]: `m.reaction("PGK", "3pg + atp <=> 13dpg + adp")?`.
-//! - [`io`]: COBRA JSON (read/write) and SBML (Level 2 COBRA notes, Level 3
-//!   fbc v1–v3) readers; [`read`] picks one by file extension.
+//! - [`io`]: COBRA JSON and SBML (read Level 2 COBRA notes and Level 3
+//!   fbc v1–v3; write Level 3 fbc); [`read`] and [`write()`] pick one by file
+//!   extension.
 //! - Analyses are methods of [`Model`]: [`Model::fba`], [`Model::pfba`],
 //!   [`Model::fva`], [`Model::deletions`].
 //! - [`FluxProblem`]: the LP kept between solves, to change bounds or the
@@ -47,7 +48,7 @@ pub use build::ReactionMut;
 pub use error::Error;
 pub use feasible::IntoBounds;
 pub use ids::{Ids, Key};
-pub use io::read;
+pub use io::{read, write};
 pub use model::{Annotation, Compartment, Constraint, Gene, Metabolite, Model, Reaction};
 pub use problem::{Column, FluxProblem, Row, Solution, Status};
 

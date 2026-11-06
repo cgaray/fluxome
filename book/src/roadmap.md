@@ -5,7 +5,8 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 ## Done
 
 - COBRA JSON read/write.
-- SBML read: Level 2 COBRA notes, Level 3 fbc v1–v3, annotations, SBO terms.
+- SBML read: Level 2 COBRA notes, Level 3 fbc v1–v3, annotations, SBO terms, groups (subsystems).
+- SBML write: Level 3 fbc v2 (v3 with constraints), groups, annotations.
 - Gene-reaction rules.
 - Linear constraints beyond mass balance.
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
@@ -22,7 +23,6 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
   - duplicate reactions.
 - **Loop removal** from flux solutions (CycleFreeFlux).
 - **GIMME** for expression data.
-- **SBML:** groups (subsystems), and writing SBML.
 - **eflux on fluxome:** move eflux-rs's model, SBML, rule and LP code onto fluxome. Its legacy behaviors stay in eflux-rs as options.
 
 ## Later

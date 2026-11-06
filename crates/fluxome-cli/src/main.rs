@@ -105,11 +105,11 @@ enum Command {
         #[arg(long)]
         lethal: bool,
     },
-    /// Write the model as COBRA JSON.
+    /// Write the model as COBRA JSON or SBML, by the output extension.
     Convert {
         #[command(flatten)]
         input: Input,
-        /// Output file (.json).
+        /// Output file (.json, .xml or .sbml).
         out: PathBuf,
     },
 }
@@ -445,7 +445,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
         }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
-            fluxome::io::write_json(&m, path)?;
+            fluxome::io::write(&m, path)?;
             if out.format == Format::Pretty {
                 writeln!(out.w, "wrote {}", path.display())?;
             }
