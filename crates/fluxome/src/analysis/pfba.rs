@@ -8,6 +8,7 @@
 
 use crate::analysis::keep_optimum;
 use crate::analysis::problem_for;
+use crate::expression::abs_terms;
 use crate::{Error, FluxProblem, Model, Solution, Solver};
 
 /// Parsimonious FBA of a model; see [`Model::pfba`].
@@ -53,21 +54,9 @@ impl Pfba<'_> {
 pub fn pfba_on(p: &mut FluxProblem, z: f64, fraction: f64) -> Result<Solution, Error> {
     let objective = p.objective();
     keep_optimum(p, z, fraction)?;
-    let n = p.num_reactions();
-    let mut total = Vec::with_capacity(n);
-    for j in 0..n {
-        let (lb, ub) = p.column_bounds(j);
-        if lb >= 0.0 {
-            total.push((j, 1.0));
-        } else if ub <= 0.0 {
-            total.push((j, -1.0));
-        } else {
-            let fwd = p.add_column(0.0.., 0.0);
-            let rev = p.add_column(0.0.., 0.0);
-            p.add_row(&[(j, 1.0), (fwd.index(), -1.0), (rev.index(), 1.0)], 0.0);
-            total.push((fwd.index(), 1.0));
-            total.push((rev.index(), 1.0));
-        }
+    let mut total = Vec::with_capacity(p.num_reactions());
+    for j in 0..p.num_reactions() {
+        abs_terms(p, j, 1.0, &mut total);
     }
     p.set_column_objective(&total, false);
     let mut sol = p.solve()?;

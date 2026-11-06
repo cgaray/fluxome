@@ -11,6 +11,7 @@
 - [Parsimony and variability](guide/pfba-fva.md)
 - [Flux sampling](guide/sampling.md)
 - [Gene and reaction deletions](guide/deletions.md)
+- [Gene expression](guide/expression.md)
 - [Extra constraints](guide/constraints.md)
 - [Model quality](guide/quality.md)
 - [Solvers](guide/solvers.md)

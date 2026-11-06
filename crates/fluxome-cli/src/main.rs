@@ -11,7 +11,8 @@ use std::process::ExitCode;
 
 use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fluxome::{DeletionResult, Error, Model, QualityReport, Samples, Solution, Solver, Verdict};
+use fluxome::expression::Combine;
+use fluxome::{Coverage, DeletionResult, Error, Expression, Model, Normalize, QualityReport, Samples, Solution, Solver, Verdict};
 use serde_json::{Map, Value, json};
 use style::{Align, Style, Table, fields, num, short};
 
@@ -58,6 +59,49 @@ struct Input {
     /// Minimize the objective instead of maximizing it.
     #[arg(long)]
     minimize: bool,
+}
+
+/// An expression file and how rules combine its values.
+#[derive(Args)]
+struct ExpressionInput {
+    /// Expression file: two columns, gene and value (tab, comma or space separated; header optional).
+    expression: PathBuf,
+    /// How `and` in gene rules combines values.
+    #[arg(long = "and", value_enum, default_value_t = Op::Min, value_name = "OP")]
+    and_op: Op,
+    /// How `or` in gene rules combines values.
+    #[arg(long = "or", value_enum, default_value_t = Op::Sum, value_name = "OP")]
+    or_op: Op,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Op {
+    Min,
+    Max,
+    Sum,
+}
+
+impl Op {
+    fn combine(self) -> Combine {
+        match self {
+            Op::Min => f64::min,
+            Op::Max => f64::max,
+            Op::Sum => |a, b| a + b,
+        }
+    }
+}
+
+/// `max`, `p95` (a percentile) or a number.
+fn parse_normalize(s: &str) -> Result<Normalize, String> {
+    let bad = || format!("{s:?} is not `max`, a percentile such as `p95`, or a number");
+    if s == "max" {
+        Ok(Normalize::Max)
+    } else if let Some(p) = s.strip_prefix('p') {
+        let p: f64 = p.parse().map_err(|_| bad())?;
+        if (0.0..=100.0).contains(&p) { Ok(Normalize::Quantile(p / 100.0)) } else { Err(bad()) }
+    } else {
+        s.parse().map(Normalize::Value).map_err(|_| bad())
+    }
 }
 
 #[derive(Subcommand)]
@@ -153,6 +197,57 @@ enum Command {
         #[arg(long)]
         strict: bool,
     },
+    /// E-Flux: bounds scaled by expression, relative to the most expressed reaction.
+    Eflux {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        expression: ExpressionInput,
+        /// Divide reaction values by `max`, a percentile (`p95`) or a number.
+        #[arg(long, default_value = "max", value_parser = parse_normalize)]
+        normalize: Normalize,
+        /// Return the optimal fluxes with the least total flux.
+        #[arg(long)]
+        pfba: bool,
+        /// List every reaction, not only those that carry flux.
+        #[arg(long)]
+        all: bool,
+    },
+    /// GIMME: least flux through lowly expressed reactions, near the optimum.
+    Gimme {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        expression: ExpressionInput,
+        /// Reactions expressed below this are penalized (default: the median reaction value).
+        #[arg(long)]
+        threshold: Option<f64>,
+        /// Fraction of the optimum to keep.
+        #[arg(long, default_value_t = 0.9)]
+        fraction: f64,
+        /// List every reaction, not only those that carry flux.
+        #[arg(long)]
+        all: bool,
+    },
+    /// iMAT: fluxes agreeing with the most high/low expression calls (a MILP).
+    Imat {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        expression: ExpressionInput,
+        /// Reactions expressed at most this should carry no flux (default: the 25th percentile).
+        #[arg(long)]
+        low: Option<f64>,
+        /// Reactions expressed at least this should carry flux (default: the 75th percentile).
+        #[arg(long)]
+        high: Option<f64>,
+        /// The least flux of an active reaction.
+        #[arg(long, default_value_t = 1.0)]
+        epsilon: f64,
+        /// List every reaction, not only those that carry flux.
+        #[arg(long)]
+        all: bool,
+    },
     /// Write the model as COBRA JSON or SBML, by the output extension.
     Convert {
         #[command(flatten)]
@@ -167,6 +262,31 @@ enum Format {
     Pretty,
     Tsv,
     Json,
+}
+
+/// What an analysis reports beside its fluxes.
+#[derive(Default)]
+struct Report {
+    /// Values beside the objective: JSON keys, `# key` lines in TSV, fields
+    /// in a terminal (lists only in JSON).
+    fields: Vec<(&'static str, Value)>,
+    /// A label per reaction, flagged if it deserves attention: a note in a
+    /// terminal, and a TSV column named `column`.
+    labels: Vec<(usize, &'static str, bool)>,
+    column: Option<&'static str>,
+    /// How expression data matched the model's genes.
+    coverage: Option<Coverage>,
+}
+
+/// Reads an expression file, with a warning if none of its genes is in the
+/// model.
+fn read_expression(m: &Model, e: &ExpressionInput, err: Style) -> Result<(Expression, Coverage), Error> {
+    let expr = Expression::read(&e.expression)?;
+    let c = expr.coverage(m);
+    if c.matched == 0 {
+        eprintln!("{} no gene in {} is in the model", err.yellow("warning:"), e.expression.display());
+    }
+    Ok((expr, c))
 }
 
 struct Out<W: Write> {
@@ -337,24 +457,39 @@ impl<W: Write> Out<W> {
         }
     }
 
-    fn fluxes(&mut self, m: &Model, sol: &Solution, all: bool, total: Option<f64>) -> std::io::Result<()> {
+    fn fluxes(&mut self, m: &Model, sol: &Solution, all: bool, report: &Report) -> std::io::Result<()> {
+        let label = |j: usize| report.labels.iter().find(|l| l.0 == j);
         match self.format {
             Format::Json => {
                 let fluxes: Map<String, Value> = sol.iter().map(|(id, v)| (id.to_string(), json!(v))).collect();
                 let mut out = json!({"objective": sol.objective, "fluxes": fluxes});
-                if let Some(t) = total {
-                    out["total_flux"] = json!(t);
+                for (k, v) in &report.fields {
+                    out[*k] = v.clone();
+                }
+                if let Some(c) = &report.coverage {
+                    out["genes"] = json!({"with_data": c.matched, "missing": c.missing.len(), "unknown_ids": c.unknown});
                 }
                 writeln!(self.w, "{out}")
             }
             Format::Tsv => {
                 writeln!(self.w, "# objective\t{}", sol.objective)?;
-                if let Some(t) = total {
-                    writeln!(self.w, "# total_flux\t{t}")?;
+                for (k, v) in report.fields.iter().filter(|(_, v)| !v.is_array()) {
+                    writeln!(self.w, "# {k}\t{}", v.as_str().map_or_else(|| v.to_string(), String::from))?;
                 }
-                writeln!(self.w, "reaction\tflux")?;
-                for (id, v) in sol.iter() {
-                    writeln!(self.w, "{id}\t{v}")?;
+                if let Some(c) = &report.coverage {
+                    writeln!(self.w, "# genes_with_data\t{}", c.matched)?;
+                    writeln!(self.w, "# genes_missing\t{}", c.missing.len())?;
+                    writeln!(self.w, "# unknown_genes\t{}", c.unknown.len())?;
+                }
+                match report.column {
+                    Some(c) => writeln!(self.w, "reaction\tflux\t{c}")?,
+                    None => writeln!(self.w, "reaction\tflux")?,
+                }
+                for (j, (id, v)) in sol.iter().enumerate() {
+                    match report.column {
+                        Some(_) => writeln!(self.w, "{id}\t{v}\t{}", label(j).map_or("", |l| l.1))?,
+                        None => writeln!(self.w, "{id}\t{v}")?,
+                    }
                 }
                 Ok(())
             }
@@ -362,22 +497,45 @@ impl<W: Write> Out<W> {
                 let s = self.style;
                 self.title(m, "")?;
                 writeln!(self.w)?;
-                let mut rows = vec![("objective", s.bold(&num(sol.objective)))];
-                if let Some(t) = total {
-                    rows.push(("total flux", num(t)));
+                let mut rows = vec![("objective".to_string(), s.bold(&num(sol.objective)))];
+                for (k, v) in report.fields.iter().filter(|(_, v)| !v.is_array()) {
+                    let text = match v {
+                        Value::Number(n) if n.is_u64() => n.to_string(),
+                        Value::Number(n) => num(n.as_f64().unwrap_or(f64::NAN)),
+                        Value::String(t) => t.clone(),
+                        v => v.to_string(),
+                    };
+                    rows.push((k.replace('_', " "), text));
                 }
+                if let Some(c) = &report.coverage {
+                    let mut text = format!("{} of {} genes", c.matched, m.num_genes());
+                    if !c.unknown.is_empty() {
+                        text += &s.dim(&format!(
+                            " · {} {} not in the model, ignored",
+                            c.unknown.len(),
+                            if c.unknown.len() == 1 { "id" } else { "ids" }
+                        ));
+                    }
+                    rows.push(("expression".into(), text));
+                }
+                let rows: Vec<(&str, String)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
                 write!(self.w, "{}", fields(s, &rows))?;
                 writeln!(self.w)?;
-                let mut rows: Vec<(&str, f64)> = if all { sol.iter().collect() } else { sol.active().collect() };
+                let mut rows: Vec<(usize, &str, f64)> =
+                    sol.iter().enumerate().filter(|(_, (_, v))| all || v.abs() > 1e-9).map(|(j, (id, v))| (j, id, v)).collect();
                 if !all {
                     // largest fluxes first
-                    rows.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+                    rows.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
                 }
                 let mut t = Table::new(&[("reaction", Align::Left), ("flux", Align::Right), ("", Align::Left)]);
-                for (id, v) in &rows {
-                    let j = m.require_reaction(*id).unwrap();
-                    let note = if m.reactions[j].is_boundary() && *v < 0.0 { s.cyan("uptake") } else { String::new() };
-                    t.row(vec![id.to_string(), if v.abs() < 5e-5 { s.dim(&num(*v)) } else { num(*v) }, note]);
+                for &(j, id, v) in &rows {
+                    let note = match label(j) {
+                        Some(&(_, l, true)) => s.yellow(l),
+                        Some(&(_, l, false)) => s.dim(l),
+                        None if m.reactions[j].is_boundary() && v < 0.0 => s.cyan("uptake"),
+                        None => String::new(),
+                    };
+                    t.row(vec![id.to_string(), if v.abs() < 5e-5 { s.dim(&num(v)) } else { num(v) }, note]);
                 }
                 write!(self.w, "{}", t.render(s))?;
                 if !all {
@@ -568,12 +726,13 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
         Command::Fba { input, all } => {
             let m = read(input, err)?;
             let sol = m.fba()?;
-            out.fluxes(&m, &sol, *all, None)?;
+            out.fluxes(&m, &sol, *all, &Report::default())?;
         }
         Command::Pfba { input, fraction, all } => {
             let m = read(input, err)?;
             let sol = m.pfba().fraction(*fraction).run()?;
-            out.fluxes(&m, &sol, *all, Some(sol.total_flux()))?;
+            let report = Report { fields: vec![("total_flux", json!(sol.total_flux()))], ..Report::default() };
+            out.fluxes(&m, &sol, *all, &report)?;
         }
         Command::Fva { input, reactions, fraction } => {
             let m = read(input, err)?;
@@ -621,6 +780,80 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 sampler = sampler.fraction(*f);
             }
             out.samples(&m, &sampler.run()?, *thinning, *seed, *fraction)?;
+        }
+        Command::Eflux { input, expression, normalize, pfba, all } => {
+            let m = read(input, err)?;
+            let (expr, coverage) = read_expression(&m, expression, err)?;
+            let mut fields = Vec::new();
+            let sol = m
+                .eflux(&expr)
+                .rules(expression.and_op.combine(), expression.or_op.combine())
+                .normalize(*normalize)
+                .pfba(*pfba)
+                .run()?;
+            if *pfba {
+                fields.push(("total_flux", json!(sol.total_flux())));
+            }
+            out.fluxes(&m, &sol, *all, &Report { fields, coverage: Some(coverage), ..Report::default() })?;
+        }
+        Command::Gimme { input, expression, threshold, fraction, all } => {
+            let m = read(input, err)?;
+            let (expr, coverage) = read_expression(&m, expression, err)?;
+            let mut fields = Vec::new();
+            let mut gimme = m.gimme(&expr).rules(expression.and_op.combine(), expression.or_op.combine()).fraction(*fraction);
+            if let Some(t) = threshold {
+                gimme = gimme.threshold(*t);
+            }
+            let r = gimme.run()?;
+            fields.extend([
+                ("threshold", json!(r.threshold)),
+                ("inconsistency", json!(r.inconsistency)),
+                ("used_below_threshold", json!(r.used_below.len())),
+            ]);
+            let labels = r
+                .used_below
+                .iter()
+                .map(|(id, _)| (m.require_reaction(id.as_str()).expect("a model reaction"), "below threshold", true))
+                .collect();
+            out.fluxes(&m, &r.solution, *all, &Report { fields, labels, column: None, coverage: Some(coverage) })?;
+        }
+        Command::Imat { input, expression, low, high, epsilon, all } => {
+            let m = read(input, err)?;
+            let (expr, coverage) = read_expression(&m, expression, err)?;
+            let mut fields = Vec::new();
+            let mut imat = m.imat(&expr).rules(expression.and_op.combine(), expression.or_op.combine()).epsilon(*epsilon);
+            if let Some(l) = low {
+                imat = imat.low(*l);
+            }
+            if let Some(h) = high {
+                imat = imat.high(*h);
+            }
+            let r = imat.run()?;
+            fields.extend([
+                ("low", json!(r.thresholds.0)),
+                ("high", json!(r.thresholds.1)),
+                ("score", json!(r.score())),
+                ("high_active", json!(format!("{} of {}", r.active.len(), r.high.len()))),
+                ("low_inactive", json!(format!("{} of {}", r.inactive.len(), r.low.len()))),
+            ]);
+            if out.format == Format::Json {
+                fields.retain(|(k, _)| !k.ends_with("active"));
+                fields.extend([
+                    ("high_reactions", json!(r.high)),
+                    ("low_reactions", json!(r.low)),
+                    ("active", json!(r.active)),
+                    ("inactive", json!(r.inactive)),
+                ]);
+            }
+            let j = |id: &String| m.require_reaction(id.as_str()).expect("a model reaction");
+            let mut labels: Vec<(usize, &'static str, bool)> = Vec::new();
+            for id in &r.high {
+                labels.push(if r.active.contains(id) { (j(id), "high", false) } else { (j(id), "high, no flux", true) });
+            }
+            for id in &r.low {
+                labels.push(if r.inactive.contains(id) { (j(id), "low", false) } else { (j(id), "low, carries flux", true) });
+            }
+            out.fluxes(&m, &r.solution, *all, &Report { fields, labels, column: Some("call"), coverage: Some(coverage) })?;
         }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
@@ -685,6 +918,9 @@ fn main() -> ExitCode {
         | Command::Delete { input, .. }
         | Command::Check { input, .. }
         | Command::Sample { input, .. }
+        | Command::Eflux { input, .. }
+        | Command::Gimme { input, .. }
+        | Command::Imat { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
     };
     let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };

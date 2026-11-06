@@ -28,6 +28,8 @@
 //!   extension.
 //! - Analyses are methods of [`Model`]: [`Model::fba`], [`Model::pfba`],
 //!   [`Model::fva`], [`Model::deletions`], [`Model::sample`].
+//! - [`expression`]: gene expression data, and E-Flux ([`Model::eflux`]),
+//!   GIMME ([`Model::gimme`]) and iMAT ([`Model::imat`]).
 //! - [`FluxProblem`]: the LP kept between solves, to change bounds or the
 //!   objective and re-solve from the last basis.
 //!
@@ -39,6 +41,7 @@ pub mod analysis;
 mod build;
 pub mod check;
 mod error;
+pub mod expression;
 pub mod formula;
 pub mod gpr;
 mod ids;
@@ -54,6 +57,10 @@ pub use analysis::sampling::{Sampler, Samples};
 pub use build::ReactionMut;
 pub use check::{Check, Finding, QualityReport, Verdict};
 pub use error::Error;
+pub use expression::eflux::{Eflux, Normalize};
+pub use expression::gimme::{Gimme, GimmeResult};
+pub use expression::imat::{Imat, ImatResult};
+pub use expression::{Coverage, Expression};
 pub use feasible::IntoBounds;
 pub use ids::{Ids, Key};
 pub use io::{read, write};

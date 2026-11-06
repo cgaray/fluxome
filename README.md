@@ -74,7 +74,8 @@ toy.maximize("export")?;
   - `pfba()` → `Solution`, with `total_flux()`;
   - `fva()` → `FvaResult`;
   - `deletions()` → `DeletionResult`, with `.reactions()`, `.only(..)`, `.pairs()` and `lethal(t)`;
-  - `sample(n)` → `Samples` (OptGP), with `.fraction(..)`, `.thinning(..)`, `.seed(..)`; indexable by id, with `mean`, `std_dev`, `quantile`.
+  - `sample(n)` → `Samples` (OptGP), with `.fraction(..)`, `.thinning(..)`, `.seed(..)`; indexable by id, with `mean`, `std_dev`, `quantile`;
+  - `eflux(&expr)`, `gimme(&expr)` and `imat(&expr)` fit fluxes to gene expression (`Expression`), returning a `Solution`, `GimmeResult` and `ImatResult`.
 
   Everything but `fba` is configured with builder methods before `.run()`. FVA, deletions and sampling run in parallel. The objective cutoff relaxes the optimum by a relative 1e-9, so that fraction = 1 stays feasible.
 - **`FluxProblem` (`model.problem()`):** the LP kept between solves.
@@ -102,11 +103,10 @@ Priorities from `book/src/design/capabilities.md`:
    - Constraint rows on `Model` are done. Still to do: MAT C/d reading, and auxiliary variables at the model level (for now, analyses add them with `FluxProblem::add_column`).
    - Loop removal (CycleFreeFlux, LP).
    - QC core: mass/charge balance, blocked/dead-end/orphan, stoichiometric consistency (LP), energy-generating cycles, biomass 1 g/mmol and precursor production, duplicate reactions.
-   - GIMME.
    - Migrate eflux-rs. Its legacy flags (coefficient assignment, `reversible` attribute over bounds, `findExcRxns` exchange detection) stay in eflux-rs.
 2. **Should:**
    - Analyses: ll-FBA (MILP), linear MOMA, ROOM, geometric FBA, phase planes, minimal medium, FASTCORE/fastcc, gap-filling, OptGP/ACHR sampling.
-   - Omics: iMAT; E-Flux2 and SPOT as L1 variants.
+   - Omics: E-Flux2 and SPOT as L1 variants.
    - I/O: MAT, RAVEN YAML.
    - QC: FROG reports (cross-check with cobrapy), annotation/SBO checks, network compression.
 3. **Later:** dFBA, TFA, tINIT/ftINIT, strain design (OptKnock, MCS, OptGene), community models, CHRR, ME/RBA (needs extended precision).
