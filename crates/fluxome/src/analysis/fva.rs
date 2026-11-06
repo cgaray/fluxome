@@ -9,7 +9,8 @@
 use std::ops::Index;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::analysis::{keep_optimum, par_map, problem_for};
+use crate::analysis::loops::{cycle_free, loopless_problem};
+use crate::analysis::{keep_optimum, par_map, par_map_with, problem_for};
 use crate::ids::{Ids, Key};
 use crate::{Error, FluxProblem, Model, Solver};
 
@@ -20,6 +21,7 @@ pub struct Fva<'a> {
     fraction: f64,
     reactions: Option<Result<Vec<usize>, Error>>,
     solver: Option<Solver>,
+    loopless: bool,
 }
 
 impl Model {
@@ -28,7 +30,7 @@ impl Model {
     /// `.reactions(["PGI", "PFK"])`, and relax the optimum with
     /// `.fraction(0.9)`.
     pub fn fva(&self) -> Fva<'_> {
-        Fva { model: self, fraction: 1.0, reactions: None, solver: None }
+        Fva { model: self, fraction: 1.0, reactions: None, solver: None, loopless: false }
     }
 }
 
@@ -49,6 +51,16 @@ impl Fva<'_> {
     /// Solve with this solver instead of the default.
     pub fn solver(mut self, solver: Solver) -> Self {
         self.solver = Some(solver);
+        self
+    }
+
+    /// Ranges over loopless flux distributions only: no internal cycles.
+    /// Each extreme of the LP is checked with CycleFreeFlux. Where
+    /// removing the cycles changes the extreme, the extreme is re-solved
+    /// as a MILP with the loop law (Schellenberger et al. 2011), so this is
+    /// exact but can be slow for large models.
+    pub fn loopless(mut self) -> Self {
+        self.loopless = true;
         self
     }
 
@@ -85,6 +97,12 @@ impl Fva<'_> {
         // polytope (4-10x more simplex iterations when alternating)
         let tasks: Vec<(usize, bool)> =
             [false, true].into_iter().flat_map(|max| reactions.iter().map(move |&j| (j, max))).collect();
+        if self.loopless {
+            let extremes = loopless_extremes(self.model, &p, &tasks, optimum, self.fraction, self.solver)?;
+            let (minima, maxima) = extremes.split_at(reactions.len());
+            let ranges = minima.iter().copied().zip(maxima.iter().copied()).collect();
+            return Ok(FvaResult { optimum, reactions, ranges, ids: self.model.reaction_ids().clone() });
+        }
         let extremes = par_map(&p, &tasks, |p, &(j, maximize)| -> Result<f64, Error> {
             if let Some(bound) = witnesses.known(j, maximize) {
                 return Ok(bound);
@@ -105,6 +123,59 @@ impl Fva<'_> {
         let ranges = minima.iter().copied().zip(maxima.iter().copied()).collect();
         Ok(FvaResult { optimum, reactions, ranges, ids: self.model.reaction_ids().clone() })
     }
+}
+
+/// The loopless extreme of each `(reaction, maximize)` task: the LP's
+/// extreme if CycleFreeFlux keeps it (a loopless solution reaches it),
+/// else the loop-law MILP's. Witnesses don't apply: a solution with loops
+/// at a bound says nothing about loopless ones.
+fn loopless_extremes(
+    model: &Model,
+    p: &FluxProblem,
+    tasks: &[(usize, bool)],
+    optimum: f64,
+    fraction: f64,
+    solver: Option<Solver>,
+) -> Result<Vec<f64>, Error> {
+    let cff = problem_for(model, solver)?;
+    let first: Vec<Option<f64>> = par_map_with(
+        || (p.clone(), cff.clone()),
+        tasks,
+        |(p, cff), &(j, maximize)| -> Result<Option<f64>, Error> {
+            p.set_column_objective(&[(j, 1.0)], maximize);
+            let sol = match p.solve() {
+                Ok(s) => s,
+                Err(e) if e.is_unbounded() => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            let z = sol.objective;
+            let clean = cycle_free(cff, model, &sol.fluxes, None)?;
+            Ok(((clean.fluxes[j] - z).abs() <= 1e-7 * z.abs().max(1.0)).then_some(z))
+        },
+    )
+    .into_iter()
+    .collect::<Result<_, _>>()?;
+    let pending: Vec<usize> = (0..tasks.len()).filter(|&k| first[k].is_none()).collect();
+    let mut out: Vec<f64> = first.iter().map(|z| z.unwrap_or(f64::NAN)).collect();
+    if !pending.is_empty() {
+        let mut milp = loopless_problem(model, solver)?;
+        if fraction > 0.0 && optimum.is_finite() {
+            keep_optimum(&mut milp, optimum, fraction)?;
+        }
+        let solved = par_map(&milp, &pending, |milp, &k| -> Result<f64, Error> {
+            let (j, maximize) = tasks[k];
+            milp.set_column_objective(&[(j, 1.0)], maximize);
+            match milp.solve() {
+                Ok(s) => Ok(s.objective),
+                Err(e) if e.is_unbounded() => Ok(if maximize { f64::INFINITY } else { f64::NEG_INFINITY }),
+                Err(e) => Err(e),
+            }
+        });
+        for (&k, z) in pending.iter().zip(solved) {
+            out[k] = z?;
+        }
+    }
+    Ok(out)
 }
 
 /// Which reactions some solution in the optimal face has at a bound: that

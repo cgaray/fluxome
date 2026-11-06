@@ -154,6 +154,9 @@ enum Command {
         /// Fraction of the optimum to keep (0: the whole feasible space).
         #[arg(long, default_value_t = 1.0)]
         fraction: f64,
+        /// Ranges over loopless flux distributions only (exact; may solve MILPs).
+        #[arg(long)]
+        loopless: bool,
     },
     /// Delete genes (or reactions) one at a time, or in pairs, and re-optimize.
     Delete {
@@ -1094,9 +1097,12 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 out.fluxes(&m, &sol, *all, &report)?
             }
         }
-        Command::Fva { input, reactions, fraction } => {
+        Command::Fva { input, reactions, fraction, loopless } => {
             let m = read(input, err)?;
             let mut fva = m.fva().fraction(*fraction);
+            if *loopless {
+                fva = fva.loopless();
+            }
             if !reactions.is_empty() {
                 fva = fva.reactions(reactions.iter().flat_map(|r| r.split(',')));
             }

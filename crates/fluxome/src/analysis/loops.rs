@@ -11,7 +11,7 @@
 //! so the result has the same exchanges and objective value.
 
 use crate::analysis::problem_for;
-use crate::{Error, Model, Solution, Solver};
+use crate::{Error, FluxProblem, Model, Solution, Solver};
 
 impl Model {
     /// The fluxes of `solution` without internal cycles: same exchange
@@ -24,16 +24,28 @@ impl Model {
 
 /// [`Model::remove_loops`] with a given solver.
 pub fn remove_loops_with(model: &Model, solution: &Solution, solver: Option<Solver>) -> Result<Solution, Error> {
-    let v = &solution.fluxes;
-    if v.len() != model.num_reactions() {
-        return Err(Error::Model(format!("the solution has {} fluxes, the model {} reactions", v.len(), model.num_reactions())));
+    if solution.fluxes.len() != model.num_reactions() {
+        return Err(Error::Model(format!(
+            "the solution has {} fluxes, the model {} reactions",
+            solution.fluxes.len(),
+            model.num_reactions()
+        )));
     }
     let mut p = problem_for(model, solver)?;
+    let mut sol = cycle_free(&mut p, model, &solution.fluxes, None)?;
+    sol.objective = solution.objective;
+    Ok(sol)
+}
+
+/// CycleFreeFlux of fluxes `v` on `p`, a problem of `model` (its bounds and
+/// objective are overwritten, so one problem serves many calls). `also_fixed`
+/// keeps one more reaction at its flux, as loopless FVA needs.
+pub(crate) fn cycle_free(p: &mut FluxProblem, model: &Model, v: &[f64], also_fixed: Option<usize>) -> Result<Solution, Error> {
     let mut objective = Vec::new();
     let mut fixed = Vec::new();
     for (j, r) in model.reactions.iter().enumerate() {
         let x = v[j];
-        if r.is_boundary() || r.objective_coefficient != 0.0 {
+        if r.is_boundary() || r.objective_coefficient != 0.0 || also_fixed == Some(j) {
             p.set_column_bounds(j, x, x);
             fixed.push(j);
         } else if x >= 0.0 {
@@ -46,7 +58,7 @@ pub fn remove_loops_with(model: &Model, solution: &Solution, solver: Option<Solv
         }
     }
     p.set_column_objective(&objective, false);
-    let mut sol = match p.solve() {
+    match p.solve() {
         // the solution's own rounding can make exactly fixed fluxes
         // infeasible: allow them that rounding
         Err(e) if e.is_infeasible() => {
@@ -54,10 +66,37 @@ pub fn remove_loops_with(model: &Model, solution: &Solution, solver: Option<Solv
                 let tol = 1e-9 * v[j].abs().max(1.0);
                 p.set_column_bounds(j, v[j] - tol, v[j] + tol);
             }
-            p.solve()?
+            p.solve()
         }
-        r => r?,
-    };
-    sol.objective = solution.objective;
-    Ok(sol)
+        r => r,
+    }
+}
+
+/// The model's problem with the loop law as a MILP (Schellenberger et al.
+/// 2011): every internal reaction gets a direction indicator `a` and an
+/// energy `G = sum_i S_ij mu_i` from free metabolite potentials `mu`, with
+/// `G <= -1` when it runs forward (`a = 1`) and `G >= 1` when backward or
+/// idle. Potentials make every cycle impossible, since energies around a
+/// cycle sum to zero. Potentials replace the usual null-space basis, so
+/// none needs computing.
+pub(crate) fn loopless_problem(model: &Model, solver: Option<Solver>) -> Result<FluxProblem, Error> {
+    let mut p = problem_for(model, solver)?;
+    let mu: Vec<usize> = (0..model.num_metabolites()).map(|_| p.add_column(.., 0.0).index()).collect();
+    let big = |b: f64| b.clamp(-1e4, 1e4);
+    for (j, r) in model.reactions.iter().enumerate() {
+        if r.is_boundary() {
+            continue;
+        }
+        let a = p.add_column(0.0..=1.0, 0.0).index();
+        p.set_integer(a, true);
+        let (lb, ub) = (big(r.lower_bound), big(r.upper_bound));
+        // v <= ub a  and  v >= lb (1 - a)
+        p.add_row(&[(j, 1.0), (a, -ub.max(0.0))], ..=0.0);
+        p.add_row(&[(j, 1.0), (a, lb.min(0.0))], lb.min(0.0)..);
+        // 1 <= G + 1001 a <= 1000
+        let mut terms: Vec<(usize, f64)> = r.metabolites.iter().map(|&(i, c)| (mu[i], c)).collect();
+        terms.push((a, 1001.0));
+        p.add_row(&terms, 1.0..=1000.0);
+    }
+    Ok(p)
 }

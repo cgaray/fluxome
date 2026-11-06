@@ -38,19 +38,47 @@ pub(crate) fn par_map<T: Sync, R: Send>(
     items: &[T],
     f: impl Fn(&mut FluxProblem, &T) -> R + Sync,
 ) -> Vec<R> {
+    par_map_with(|| problem.clone(), items, |p, x| f(p, x))
+}
+
+/// Like [`par_map`], with per-chunk state from `init` (e.g. several
+/// problems); every [`FluxProblem`] in it should be set to one thread.
+pub(crate) fn par_map_with<S: Threaded, T: Sync, R: Send>(
+    init: impl Fn() -> S + Sync,
+    items: &[T],
+    f: impl Fn(&mut S, &T) -> R + Sync,
+) -> Vec<R> {
     let threads = rayon::current_num_threads().max(1);
     let chunk = items.len().div_ceil(threads * 4).max(1);
     items
         .par_chunks(chunk)
         .flat_map_iter(|chunk| {
-            let mut p = problem.clone();
+            let mut state = init();
             if threads > 1 {
                 // the threads already keep the cores busy
-                p.set_threads(1);
+                state.single_threaded();
             }
-            chunk.iter().map(|x| f(&mut p, x)).collect::<Vec<_>>()
+            chunk.iter().map(|x| f(&mut state, x)).collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// State of a [`par_map_with`] worker.
+pub(crate) trait Threaded {
+    fn single_threaded(&mut self);
+}
+
+impl Threaded for FluxProblem {
+    fn single_threaded(&mut self) {
+        self.set_threads(1);
+    }
+}
+
+impl<A: Threaded, B: Threaded> Threaded for (A, B) {
+    fn single_threaded(&mut self) {
+        self.0.single_threaded();
+        self.1.single_threaded();
+    }
 }
 
 /// The model's problem with `solver`, or the default solver.

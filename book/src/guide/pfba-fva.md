@@ -85,3 +85,15 @@ Common uses:
 - **Thermodynamic loops:** reactions whose ranges hit their bounds of ±1000 are often part of an internal cycle.
 
 The LPs run in parallel over all cores (with [rayon](https://docs.rs/rayon)). Each thread works through a block of neighboring reactions, and each solve starts from the previous one's basis.
+
+### Loopless ranges
+
+Plain FVA ranges include fluxes that only internal cycles reach. In e_coli_core, for example, succinate dehydrogenase (SUCDi) and fumarate reductase (FRD7) can run against each other at up to 1000. `.loopless()` restricts the ranges to flux distributions without cycles:
+
+```rust,noplayground
+let ranges = model.fva().fraction(0.9).loopless().run()?;   // fluxome fva MODEL --loopless
+```
+
+Each extreme of the plain LP is first checked with [CycleFreeFlux](fba.md#loops). If removing the cycles keeps the extreme, a loopless distribution reaches it, which is the usual case. The few extremes that cycles reach are re-solved as a MILP with the loop law (Schellenberger et al. 2011). Each internal reaction then gets a direction switch and an energy from metabolite potentials, which no cycle can satisfy. The result is exact.
+
+cobrapy's `loopless=True` uses a heuristic for those few extremes and can underestimate them. In e_coli_core at 90% of the optimum, cobrapy gives FRD7 a maximum of 0. FRD7 actually reaches 0.513 without any cycle, which you can confirm by blocking SUCDi and maximizing FRD7.

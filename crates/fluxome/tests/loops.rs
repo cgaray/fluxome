@@ -58,3 +58,46 @@ fn summary_of_ecoli() {
     assert_eq!(secreted, ["h2o_e", "co2_e", "h_e"]);
     assert!(s.to_string().contains("glc__D_e"));
 }
+
+#[test]
+fn loopless_fva_matches_cobrapy() {
+    let m = fluxome::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/e_coli_core.json")).unwrap();
+    // cobrapy's flux_variability_analysis(loopless=True): only the
+    // succinate/fumarate cycle differs from plain FVA. cobrapy gives FRD7 a
+    // maximum of 0 at fractions 0.9 and 0, but its fallback is a heuristic:
+    // with SUCDi blocked (no cycle possible) FRD7 reaches 0.5129 at 90%
+    // growth and 15.04 without a growth requirement, which the exact MILP
+    // finds.
+    for (fraction, sucdi, frd7) in
+        [(1.0, (5.064376, 5.064376), (0.0, 0.0)), (0.9, (0.0, 8.045934), (0.0, 0.5129142)), (0.0, (0.0, 20.0), (0.0, 15.0411429))]
+    {
+        let plain = m.fva().fraction(fraction).run().unwrap();
+        let ll = m.fva().fraction(fraction).loopless().run().unwrap();
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-5;
+        for ((id, lo, hi), (_, plo, phi)) in ll.iter().zip(plain.iter()) {
+            let (elo, ehi) = match id {
+                "SUCDi" => sucdi,
+                "FRD7" => frd7,
+                _ => (plo, phi),
+            };
+            assert!(close(lo, elo) && close(hi, ehi), "fraction {fraction}: {id} {lo}..{hi}, expected {elo}..{ehi}");
+        }
+    }
+}
+
+#[test]
+fn loopless_fva_of_a_pure_cycle() {
+    let mut m = Model::default();
+    m.reaction("EX_a", "-> a").unwrap().bounds(0.0..=10.0);
+    m.reaction("L1", "a -> b").unwrap();
+    m.reaction("L2", "b -> c").unwrap();
+    m.reaction("L3", "c -> a").unwrap();
+    m.reaction("OUT", "b ->").unwrap().objective(1.0);
+    let r = m.fva().loopless().run().unwrap();
+    let (lo, hi) = r["L3"];
+    assert!(lo.abs() < 1e-9 && hi.abs() < 1e-9, "{lo}..{hi}");
+    let (lo, hi) = r["L1"];
+    assert!((lo - 10.0).abs() < 1e-6 && (hi - 10.0).abs() < 1e-6, "{lo}..{hi}");
+    let (_, hi) = m.fva().run().unwrap()["L3"];
+    assert!((hi - 990.0).abs() < 1e-6);
+}
