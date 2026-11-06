@@ -1211,6 +1211,9 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                         }
                     }
                 }
+                Format::Pretty if solutions.iter().all(|s| s.is_empty()) => {
+                    writeln!(out.w, "nothing to add: the model already reaches the objective")?;
+                }
                 Format::Pretty => {
                     let s = out.style;
                     for (k, sol) in solutions.iter().enumerate() {
@@ -1378,7 +1381,19 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
         Command::Community { models, names } => {
             let read: Vec<Model> = models.iter().map(fluxome::read).collect::<Result<_, _>>()?;
             let names: Vec<String> = if names.is_empty() {
-                models.iter().map(|p| p.file_stem().map_or("member".into(), |s| s.to_string_lossy().replace("__", "_"))).collect()
+                // file stems, made unique (`a`, `a_2`, ...)
+                let mut seen: Vec<String> = Vec::new();
+                for p in models {
+                    let stem = p.file_stem().map_or("member".into(), |s| s.to_string_lossy().replace("__", "_"));
+                    let mut name = stem.clone();
+                    let mut k = 1;
+                    while seen.contains(&name) {
+                        k += 1;
+                        name = format!("{stem}_{k}");
+                    }
+                    seen.push(name);
+                }
+                seen
             } else if names.len() == models.len() {
                 names.clone()
             } else {

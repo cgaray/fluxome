@@ -71,9 +71,6 @@ impl Gapfill<'_> {
 
     pub fn run(self) -> Result<Vec<Vec<String>>, Error> {
         let (merged, candidates) = merge(self.model, self.universal, self.exchanges)?;
-        if candidates.is_empty() {
-            return Err(Error::Model("the universal model adds no new reactions".into()));
-        }
         let mut p = problem_for(&merged, self.solver)?;
         let objective = p.objective();
         if objective.is_empty() {
@@ -101,6 +98,16 @@ impl Gapfill<'_> {
         } else {
             p.add_row(&objective, ..=target)
         };
+        if candidates.is_empty() {
+            // nothing to add: either the model already reaches the target or no fill exists
+            return match p.solve() {
+                Ok(_) => Ok(vec![vec![]]),
+                Err(e) if e.is_infeasible() => Err(Error::Model(format!(
+                    "the universal model adds no new reactions, and the objective can't reach {target} without"
+                ))),
+                Err(e) => Err(e),
+            };
+        }
         // big-M from the bounds, with infinite bounds capped
         let mut indicators = Vec::with_capacity(candidates.len());
         for &j in &candidates {
