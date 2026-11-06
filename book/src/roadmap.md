@@ -13,6 +13,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - Flux sampling (OptGP), parallel and reproducible.
 - The `fluxome` command.
 - Linear MOMA and ROOM, alone and in deletion scans.
+- Production envelopes, phenotype phase planes and minimal media (least total uptake, or fewest uptakes as a MILP, with alternatives).
 - Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
 - Model quality checks (memote-style): mass and charge balance, stoichiometric consistency, energy-generating cycles, biomass weight and precursors, blocked reactions, dead ends, duplicates, annotation coverage.
 
@@ -26,7 +27,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 
 | Area | Methods |
 |---|---|
-| Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE, gap-filling |
+| Analyses | loopless FBA (MILP), geometric FBA, FASTCORE, gap-filling |
 | Expression data | iMAT; E-Flux2 and SPOT as linear variants |
 | Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |

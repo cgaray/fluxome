@@ -1,16 +1,22 @@
 //! Flux analyses, called as methods of [`crate::Model`]: [`Model::fba`],
-//! [`Model::pfba`], [`Model::fva`], [`Model::deletions`] and
-//! [`Model::sample`].
+//! [`Model::pfba`], [`Model::fva`], [`Model::deletions`],
+//! [`Model::sample`], [`Model::envelope`], [`Model::phase_plane`] and
+//! [`Model::minimal_medium`].
 //!
 //! [`Model::fba`]: crate::Model::fba
 //! [`Model::pfba`]: crate::Model::pfba
 //! [`Model::fva`]: crate::Model::fva
 //! [`Model::deletions`]: crate::Model::deletions
 //! [`Model::sample`]: crate::Model::sample
+//! [`Model::envelope`]: crate::Model::envelope
+//! [`Model::phase_plane`]: crate::Model::phase_plane
+//! [`Model::minimal_medium`]: crate::Model::minimal_medium
 
 pub mod deletions;
+pub mod envelope;
 pub mod fba;
 pub mod fva;
+pub mod medium;
 pub mod moma;
 pub mod pfba;
 pub mod sampling;

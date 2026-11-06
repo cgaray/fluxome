@@ -27,7 +27,8 @@
 //!   fbc v1–v3; write Level 3 fbc); [`read`] and [`write()`] pick one by file
 //!   extension.
 //! - Analyses are methods of [`Model`]: [`Model::fba`], [`Model::pfba`],
-//!   [`Model::fva`], [`Model::deletions`], [`Model::sample`].
+//!   [`Model::fva`], [`Model::deletions`], [`Model::sample`],
+//!   [`Model::envelope`], [`Model::phase_plane`], [`Model::minimal_medium`].
 //! - [`FluxProblem`]: the LP kept between solves, to change bounds or the
 //!   objective and re-solve from the last basis.
 //!
@@ -48,7 +49,9 @@ mod problem;
 pub mod solver;
 
 pub use analysis::deletions::{Deletion, DeletionResult, Deletions};
+pub use analysis::envelope::{Envelope, EnvelopePoint, EnvelopeResult, PhasePlane, PhasePlaneResult, PhasePoint};
 pub use analysis::fva::{Fva, FvaResult};
+pub use analysis::medium::{Medium, MinimalMedium};
 pub use analysis::pfba::Pfba;
 pub use analysis::sampling::{Sampler, Samples};
 pub use build::ReactionMut;

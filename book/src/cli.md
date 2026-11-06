@@ -14,6 +14,9 @@ fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 | `fluxome fva MODEL [REACTION...]` | [flux ranges](guide/pfba-fva.md#flux-variability-analysis) of the given reactions, or all (`--fraction`) |
 | `fluxome sample MODEL` | [flux samples](guide/sampling.md) (`-n`, default 1000; `--thinning`, `--seed`, `--fraction`); a summary per reaction in a terminal, one row per sample with `--tsv` |
 | `fluxome delete MODEL [ID...]` | [gene deletions](guide/deletions.md), or reaction deletions with `--reactions`; every pair of the ids with `--pairs`; only the lethal ones with `--lethal` (below `--threshold`, default 0.01) |
+| `fluxome envelope MODEL TARGET` | [production envelope](guide/envelopes.md#production-envelopes) of `TARGET` along the objective, or along `--x REACTION` (repeat for a grid); `--points`, default 20; a table and, for one axis, a plot of the band |
+| `fluxome plane MODEL X Y` | [phenotype phase plane](guide/envelopes.md#phenotype-phase-planes): the optimum over a grid of two fluxes (`--points`, default 20), as a shaded map |
+| `fluxome medium MODEL` | [minimal medium](guide/envelopes.md#minimal-media) for `--growth` (default 0.1): the least total uptake, or the fewest uptakes with `--minimize-components`; up to K media with `--alternatives K` |
 | `fluxome convert MODEL OUT` | write the model as COBRA JSON (`.json`) or SBML (`.xml`, `.sbml`) |
 
 Options for every command:
