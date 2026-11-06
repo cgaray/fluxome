@@ -9,6 +9,7 @@
 - [Model files](guide/files.md)
 - [Flux balance analysis](guide/fba.md)
 - [Parsimony and variability](guide/pfba-fva.md)
+- [Flux sampling](guide/sampling.md)
 - [Gene and reaction deletions](guide/deletions.md)
 - [Extra constraints](guide/constraints.md)
 - [Solvers](guide/solvers.md)

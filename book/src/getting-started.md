@@ -47,7 +47,7 @@ EX_ac_e        -0.000 mmol/gDW/h
 
 Things to notice:
 
-- **Analyses are methods.** `model.fba()` solves the model as it is. The others are `model.pfba()`, `model.fva()` and `model.deletions()`, each with a few settings before `.run()`.
+- **Analyses are methods.** `model.fba()` solves the model as it is. The others are `model.pfba()`, `model.fva()`, `model.deletions()` and `model.sample(n)`, each with a few settings before `.run()`.
 - **Ids work everywhere.** `sol["EX_glc__D_e"]` is that reaction's flux, and every method that names a reaction, metabolite or gene accepts its id or its index. A mistyped id is an error that suggests the closest match: `no reaction "EX_glc_D_e" (did you mean "EX_glc__D_e"?)`.
 - **Uptake is negative.** Exchange reactions are written `glc__D_e ⇌` (metabolite out of the system), so a negative flux takes the metabolite up. The model allows at most 10 mmol/gDW/h of glucose (`EX_glc__D_e` has a lower bound of −10), and the optimum uses all of it.
 - **Units are a convention.** Fluxes are in mmol per gram dry weight per hour, and growth (the biomass reaction) in 1/h. fluxome doesn't check units; it solves the LP as written.
@@ -78,4 +78,5 @@ e_coli_core  maximize BIOMASS_Ecoli_core_w_GAM
 - What a model holds, and writing one as reaction equations: [Models](guide/models.md).
 - Your own model files: [Model files](guide/files.md).
 - Alternative optima and the least-flux solution: [Parsimony and variability](guide/pfba-fva.md).
+- The distribution of each flux, not only its range: [Flux sampling](guide/sampling.md).
 - Which genes the cell can't grow without: [Gene and reaction deletions](guide/deletions.md).

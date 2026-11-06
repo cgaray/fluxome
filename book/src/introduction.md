@@ -4,7 +4,7 @@
 
 <p class="tagline">Constraint-based metabolic modeling in Rust: read genome-scale models, predict fluxes, test gene deletions. Built on the pure-Rust <a href="https://github.com/cgaray/feasible">feasible</a> solver, so there is no C, no Python and no external solver to install.</p>
 
-<div class="pills"><span>FBA</span><span>pFBA</span><span>FVA</span><span>gene deletions</span><span>SBML</span><span>COBRA JSON</span></div>
+<div class="pills"><span>FBA</span><span>pFBA</span><span>FVA</span><span>gene deletions</span><span>flux sampling</span><span>SBML</span><span>COBRA JSON</span></div>
 
 </div>
 
