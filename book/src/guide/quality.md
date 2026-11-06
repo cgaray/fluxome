@@ -75,3 +75,27 @@ These two failures are real. e_coli_core's biomass reaction weighs 1.54 g/mmol, 
 | `--strict` | exits with an error if any check fails, for CI pipelines |
 
 `--json` writes the whole report, and piped output is a TSV with one row per check.
+
+## Filling gaps
+
+A draft model often can't grow because some reactions are missing. `gapfill` finds the fewest reactions from a database (a "universal" model, such as all of BiGG's reactions) that let the objective reach a value:
+
+```rust,noplayground
+let universal = fluxome::read("universal.json")?;
+let fills = model.gapfill(&universal).growth(0.05).alternatives(3).run()?;
+// [["BYPASS"], ["ENO", "PGM"], ...]: reaction ids of each solution, fewest first
+```
+
+```console
+$ fluxome gapfill draft.json universal.json --growth 0.05 --alternatives 3
+```
+
+The database's reactions are merged into a copy of the model, with metabolites matched by id. Each added reaction gets a binary switch, and a MILP minimizes how many are switched on. Each further alternative excludes the sets found before. Options:
+
+| Option | Does |
+|---|---|
+| `.growth(x)` | the objective value to reach; by default 1% of what the whole database allows |
+| `.alternatives(k)` | up to `k` different solutions |
+| `.exchanges(true)` | also offers an exchange reaction for every metabolite of the model, for missing uptakes |
+
+`model.remove_reactions(["ENO", "PGM"])?` removes reactions, which is how the example above was made.

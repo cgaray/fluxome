@@ -165,6 +165,22 @@ enum Command {
         #[arg(long)]
         strict: bool,
     },
+    /// Gap-filling: the fewest reactions from a database that let the objective carry flux.
+    Gapfill {
+        #[command(flatten)]
+        input: Input,
+        /// The database of candidate reactions (any model file).
+        universal: PathBuf,
+        /// Objective value to reach (default: 1% of what the whole database allows).
+        #[arg(long)]
+        growth: Option<f64>,
+        /// Number of alternative solutions.
+        #[arg(long, default_value_t = 1)]
+        alternatives: usize,
+        /// Also allow an exchange reaction for every metabolite.
+        #[arg(long)]
+        exchanges: bool,
+    },
     /// Write the model as COBRA JSON or SBML, by the output extension.
     Convert {
         #[command(flatten)]
@@ -690,6 +706,40 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
             out.samples(&m, &sampler.run()?, *thinning, *seed, *fraction)?;
         }
+        Command::Gapfill { input, universal, growth, alternatives, exchanges } => {
+            let m = read(input, err)?;
+            let db = fluxome::read(universal)?;
+            let mut fill = m.gapfill(&db).alternatives(*alternatives).exchanges(*exchanges);
+            if let Some(g) = growth {
+                fill = fill.growth(*g);
+            }
+            let solutions = fill.run()?;
+            match out.format {
+                Format::Json => writeln!(out.w, "{}", json!({"solutions": solutions}))?,
+                Format::Tsv => {
+                    writeln!(out.w, "solution\treaction\tequation")?;
+                    for (k, s) in solutions.iter().enumerate() {
+                        for id in s {
+                            writeln!(out.w, "{}\t{id}\t{}", k + 1, db.equation(id.as_str()).unwrap_or_default())?;
+                        }
+                    }
+                }
+                Format::Pretty => {
+                    let s = out.style;
+                    for (k, sol) in solutions.iter().enumerate() {
+                        writeln!(
+                            out.w,
+                            "{} {}",
+                            s.bold(&format!("solution {}", k + 1)),
+                            s.dim(&format!("({} reactions)", sol.len()))
+                        )?;
+                        for id in sol {
+                            writeln!(out.w, "  {id}  {}", s.dim(&db.equation(id.as_str()).unwrap_or_default()))?;
+                        }
+                    }
+                }
+            }
+        }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write(&m, path)?;
@@ -752,6 +802,7 @@ fn main() -> ExitCode {
         | Command::Fva { input, .. }
         | Command::Delete { input, .. }
         | Command::Check { input, .. }
+        | Command::Gapfill { input, .. }
         | Command::Sample { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
     };

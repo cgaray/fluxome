@@ -230,6 +230,37 @@ impl Model {
         Ok(j)
     }
 
+    /// Removes reactions (ids or indices). Later reactions move down to fill
+    /// the gaps; constraint terms on removed reactions are dropped.
+    /// Metabolites and genes stay, even if no reaction uses them any more.
+    pub fn remove_reactions<K: Key>(&mut self, reactions: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        let mut gone = vec![false; self.reactions.len()];
+        for r in reactions {
+            gone[self.require_reaction(r)?] = true;
+        }
+        let mut new_index = vec![usize::MAX; gone.len()];
+        let mut next = 0;
+        for (j, &g) in gone.iter().enumerate() {
+            if !g {
+                new_index[j] = next;
+                next += 1;
+            }
+        }
+        let mut j = 0;
+        self.reactions.retain(|_| {
+            j += 1;
+            !gone[j - 1]
+        });
+        self.rxn_ids = Ids::from_iter("reaction", self.reactions.iter().map(|r| r.id.as_str()));
+        for c in &mut self.constraints {
+            c.reactions.retain(|&(j, _)| !gone[j]);
+            for t in &mut c.reactions {
+                t.0 = new_index[t.0];
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a constraint. Repeated reactions are summed and zero coefficients
     /// dropped.
     pub fn add_constraint(&mut self, mut constraint: Constraint) -> Result<usize, Error> {

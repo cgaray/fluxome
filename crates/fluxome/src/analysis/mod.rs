@@ -11,6 +11,7 @@
 pub mod deletions;
 pub mod fba;
 pub mod fva;
+pub mod gapfill;
 pub mod loops;
 pub mod moma;
 pub mod pfba;

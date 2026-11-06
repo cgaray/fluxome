@@ -18,7 +18,6 @@ impl Ids {
         Ids { kind, ..Default::default() }
     }
 
-    #[cfg(test)]
     pub(crate) fn from_iter<'a>(kind: &'static str, ids: impl IntoIterator<Item = &'a str>) -> Ids {
         let mut out = Ids::new(kind);
         for id in ids {

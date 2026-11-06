@@ -12,6 +12,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
 - Flux sampling (OptGP), parallel and reproducible.
 - The `fluxome` command.
+- Gap-filling (MILP, with alternatives).
 - Loop removal (CycleFreeFlux) and exchange summaries.
 - Linear MOMA and ROOM, alone and in deletion scans.
 - Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
@@ -26,7 +27,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 
 | Area | Methods |
 |---|---|
-| Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE, gap-filling |
+| Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE |
 | Expression data | iMAT; E-Flux2 and SPOT as linear variants |
 | Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |
