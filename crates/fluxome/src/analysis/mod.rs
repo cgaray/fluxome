@@ -54,16 +54,6 @@ pub(crate) fn problem_for(model: &Model, solver: Option<Solver>) -> Result<FluxP
     }
 }
 
-/// Objective value as a result: `Ok(None)` for an infeasible LP, so
-/// infeasibility (e.g. a lethal deletion) isn't an error.
-pub(crate) fn objective_or_infeasible(p: &mut FluxProblem) -> Result<Option<f64>, Error> {
-    match p.optimize() {
-        Ok(z) => Ok(Some(z)),
-        Err(e) if e.is_infeasible() => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
 /// Adds the row that keeps the problem's objective within `fraction` of its
 /// optimum `z`: `>= z - (1 - fraction) |z|` when maximizing, `<= z + (1 -
 /// fraction) |z|` when minimizing, relaxed by a small tolerance so that

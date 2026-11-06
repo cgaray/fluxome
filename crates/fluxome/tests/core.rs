@@ -307,3 +307,22 @@ fn sbml_fbc_v3_constraints() {
     // 0.5 * in <= 3
     assert!(close(m.fba().unwrap().objective, 6.0, 1e-9));
 }
+
+#[test]
+fn pair_deletions_match_brute_force() {
+    let m = ecoli("json");
+    let genes: Vec<&str> = m.genes.iter().take(45).map(|g| g.id.as_str()).collect();
+    let scan = m.deletions().only(genes.iter().copied()).pairs().run().unwrap();
+    assert_eq!(scan.len(), 45 * 44 / 2);
+    for d in &scan {
+        let direct = match m.without_genes(&d.ids).unwrap().fba() {
+            Ok(s) => Some(s.objective),
+            Err(e) if e.is_infeasible() => None,
+            Err(e) => panic!("{e}"),
+        };
+        match (d.objective, direct) {
+            (Some(a), Some(b)) => assert!(close(a, b, 1e-7), "{d}: {a} vs {b}"),
+            (a, b) => assert_eq!(a.is_some(), b.is_some(), "{d}"),
+        }
+    }
+}

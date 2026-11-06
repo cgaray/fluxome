@@ -5,11 +5,13 @@
 //! Only deletions that remove a reaction carrying flux in the parsimonious
 //! wild-type solution need an LP; for the others the optimum is unchanged.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::analysis::moma::{model_objective, moma_problem, room_problem};
 use crate::analysis::pfba::pfba_on;
-use crate::analysis::{objective_or_infeasible, par_map, problem_for};
+use crate::analysis::{par_map, problem_for};
 use crate::ids::Key;
 use crate::{Error, FluxProblem, Model, Solver};
 
@@ -121,7 +123,7 @@ impl<'a> Deletions<'a> {
         // optimal solution keeps the optimum; the parsimonious solution has
         // the fewest active reactions, so it settles the most deletions
         let mut parsimonious = p.clone();
-        let active = pfba_on(&mut parsimonious, wild_type, 1.0)?.fluxes;
+        let active = Arc::new(pfba_on(&mut parsimonious, wild_type, 1.0)?.fluxes);
         let target = self.target;
         let phenotype = self.phenotype;
         let p = match phenotype {
@@ -129,24 +131,51 @@ impl<'a> Deletions<'a> {
             Phenotype::Moma => moma_problem(m, &active, self.solver)?,
             Phenotype::Room => room_problem(m, &active, 0.03, 0.001, false, self.solver)?,
         };
-        let objectives = par_map(&p, &sets, |p, set| {
-            let reactions = match target {
-                Target::Genes => m.reactions_disabled_by(set),
-                Target::Reactions => set.clone(),
-            };
-            if reactions.iter().all(|&j| active[j].abs() <= 1e-9) {
+        let disabled = |set: &[usize]| match target {
+            Target::Genes => m.reactions_disabled_by(set),
+            Target::Reactions => set.to_vec(),
+        };
+        let solve = |p: &mut FluxProblem, reactions: &[usize]| -> Result<Outcome, Error> {
+            blocked(p, reactions, |p| match p.solve() {
+                Ok(sol) => {
+                    let z = match phenotype {
+                        Phenotype::Optimal => sol.objective,
+                        _ => model_objective(m, &sol.fluxes),
+                    };
+                    Ok(Some((z, Arc::new(sol.fluxes))))
+                }
+                Err(e) if e.is_infeasible() => Ok(None),
+                Err(e) => Err(e),
+            })
+        };
+        // For pairs, solve the single deletions first: deleting more only
+        // shrinks the feasible set, so if a single mutant's solution already
+        // avoids every reaction the pair removes, it is the pair's solution
+        // too, and an infeasible single makes every pair with it infeasible.
+        let singles: HashMap<usize, Outcome> = if self.pairs {
+            let outcomes = par_map(&p, &items, |p, &x| {
+                let reactions = disabled(&[x]);
+                if zero_on(&active, &reactions) { Ok(Some((wild_type, active.clone()))) } else { solve(p, &reactions) }
+            });
+            items.iter().copied().zip(outcomes.into_iter().collect::<Result<Vec<_>, Error>>()?).collect()
+        } else {
+            HashMap::new()
+        };
+        let objectives = par_map(&p, &sets, |p, set| -> Result<Option<f64>, Error> {
+            let reactions = disabled(set);
+            if zero_on(&active, &reactions) {
                 // the wild type's fluxes stay feasible (and, for MOMA and
                 // ROOM, at distance 0)
                 return Ok(Some(wild_type));
             }
-            match phenotype {
-                Phenotype::Optimal => blocked_optimum(p, &reactions),
-                _ => blocked(p, &reactions, |p| match p.solve() {
-                    Ok(sol) => Ok(Some(model_objective(m, &sol.fluxes))),
-                    Err(e) if e.is_infeasible() => Ok(None),
-                    Err(e) => Err(e),
-                }),
+            for x in set {
+                match singles.get(x) {
+                    Some(None) => return Ok(None),
+                    Some(Some((z, fluxes))) if zero_on(fluxes, &reactions) => return Ok(Some(*z)),
+                    _ => {}
+                }
             }
+            Ok(solve(p, &reactions)?.map(|(z, _)| z))
         });
         let deletions = sets
             .into_iter()
@@ -165,9 +194,12 @@ impl<'a> Deletions<'a> {
     }
 }
 
-/// Optimum with `reactions` blocked, restoring their bounds afterwards.
-fn blocked_optimum(p: &mut FluxProblem, reactions: &[usize]) -> Result<Option<f64>, Error> {
-    blocked(p, reactions, objective_or_infeasible)
+/// A deletion's solve: the reported objective and the fluxes, or `None`
+/// if infeasible.
+type Outcome = Option<(f64, Arc<Vec<f64>>)>;
+
+fn zero_on(fluxes: &[f64], reactions: &[usize]) -> bool {
+    reactions.iter().all(|&j| fluxes[j].abs() <= 1e-9)
 }
 
 /// `f` of the problem with `reactions` blocked, restoring their bounds

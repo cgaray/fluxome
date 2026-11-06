@@ -117,7 +117,7 @@ enum Command {
         /// Delete reactions instead of genes.
         #[arg(long)]
         reactions: bool,
-        /// Delete every pair of the given ids.
+        /// Delete every pair of the given ids (or of all genes or reactions).
         #[arg(long)]
         pairs: bool,
         /// A deletion is lethal below this fraction of the wild type's objective.
@@ -675,8 +675,6 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
             if !ids.is_empty() {
                 scan = scan.only(ids.iter().flat_map(|r| r.split(',')));
-            } else if *pairs {
-                return Err("--pairs needs the ids to pair (all pairs of a genome-scale model is a very long scan)".into());
             }
             if *pairs {
                 scan = scan.pairs();
