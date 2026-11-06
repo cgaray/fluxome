@@ -1,6 +1,6 @@
 //! Flux balance analysis: optimize the model's objective.
 
-use crate::{Error, FluxProblem, Model, Solution};
+use crate::{Error, FluxProblem, Model, Solution, Solver};
 
 impl Model {
     /// Flux balance analysis: an optimal flux distribution for the model's
@@ -13,5 +13,11 @@ impl Model {
     /// The model's LP, to change bounds or the objective and re-solve.
     pub fn problem(&self) -> FluxProblem {
         FluxProblem::new(self)
+    }
+
+    /// Like [`Model::problem`], solved with `solver`; an error if this build
+    /// doesn't include it.
+    pub fn problem_with(&self, solver: Solver) -> Result<FluxProblem, Error> {
+        FluxProblem::with_solver(self, solver)
     }
 }

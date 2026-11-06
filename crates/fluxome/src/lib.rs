@@ -39,6 +39,7 @@ mod ids;
 pub mod io;
 mod model;
 mod problem;
+pub mod solver;
 
 pub use analysis::deletions::{Deletion, DeletionResult, Deletions};
 pub use analysis::fva::{Fva, FvaResult};
@@ -50,5 +51,6 @@ pub use ids::{Ids, Key};
 pub use io::read;
 pub use model::{Annotation, Compartment, Constraint, Gene, Metabolite, Model, Reaction};
 pub use problem::{Column, FluxProblem, Row, Solution, Status};
+pub use solver::Solver;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

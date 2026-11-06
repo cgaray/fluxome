@@ -17,3 +17,8 @@ rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+highs-sys = { version = "1.15", optional = true }
+
+[features]
+# The HiGHS LP solver as an alternative backend (builds HiGHS from source; needs cmake and a C++ compiler).
+highs = ["dep:highs-sys"]

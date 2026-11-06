@@ -13,7 +13,7 @@ pub mod pfba;
 
 use rayon::prelude::*;
 
-use crate::{Error, FluxProblem};
+use crate::{Error, FluxProblem, Model, Solver};
 
 /// Runs `f` over `items` in parallel, each thread on its own copy of
 /// `problem` so that consecutive solves on a thread warm-start each other.
@@ -30,9 +30,21 @@ pub(crate) fn par_map<T: Sync, R: Send>(
         .par_chunks(chunk)
         .flat_map_iter(|chunk| {
             let mut p = problem.clone();
+            if threads > 1 {
+                // the threads already keep the cores busy
+                p.set_threads(1);
+            }
             chunk.iter().map(|x| f(&mut p, x)).collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// The model's problem with `solver`, or the default solver.
+pub(crate) fn problem_for(model: &Model, solver: Option<Solver>) -> Result<FluxProblem, Error> {
+    match solver {
+        Some(s) => FluxProblem::with_solver(model, s),
+        None => Ok(FluxProblem::new(model)),
+    }
 }
 
 /// Objective value as a result: `Ok(None)` for an infeasible LP, so

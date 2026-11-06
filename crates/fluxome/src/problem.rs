@@ -1,11 +1,11 @@
 //! The flux-balance LP: optimize `c . v` subject to `S v = 0` and
-//! `lb <= v <= ub`, solved with feasible.
+//! `lb <= v <= ub`, solved with any [`crate::solver`].
 //!
 //! Analyses solve the same network many times with only bounds or the
-//! objective changing, so a [`FluxProblem`] keeps its feasible model and the
-//! last optimal basis, and re-solves from it (a warm start). feasible only
-//! accepts a basis of the same shape, so adding rows or columns discards it:
-//! add extra rows (e.g. an objective cutoff) once, then change their bounds.
+//! objective changing, so a [`FluxProblem`] keeps its LP and the last
+//! optimal basis, and re-solves from it (a warm start). Adding rows or
+//! columns discards the basis: add extra rows (e.g. an objective cutoff)
+//! once, then change their bounds.
 //!
 //! LP columns `0..n` are the model's reactions, in order; rows `0..m` are the
 //! mass balances of its metabolites, followed by the model's
@@ -15,10 +15,13 @@
 use std::ops::Index;
 use std::sync::Arc;
 
-use feasible::{Basis, Constr, IntoBounds, LinExpr, Options, Outcome, Sense, Var};
+use std::time::Duration;
+
+use feasible::IntoBounds;
 
 use crate::ids::{Ids, Key};
 use crate::model::check_bounds;
+use crate::solver::{self, LpSolver, Solver};
 use crate::{Error, Model};
 
 /// Why a solve didn't give an optimum.
@@ -148,55 +151,78 @@ impl Index<&str> for Solution {
 
 /// An added LP row, for [`FluxProblem::set_row_bounds`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Row(Constr);
+pub struct Row(usize);
+
+impl Row {
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
 
 /// An added LP column; its value is `solution.values[col.index()]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Column(Var);
+pub struct Column(usize);
 
 impl Column {
     pub fn index(self) -> usize {
-        self.0.index()
+        self.0
     }
 }
 
 /// The LP of a model, kept between solves; see the module documentation.
 #[derive(Debug, Clone)]
 pub struct FluxProblem {
-    lp: feasible::Model,
+    lp: Box<dyn LpSolver>,
     names: Arc<Names>,
-    mass_balance: Vec<Constr>,
-    constraints: Vec<Constr>,
-    basis: Option<Basis>,
-    options: Options,
-}
-
-fn sense(maximize: bool) -> Sense {
-    if maximize { Sense::Maximize } else { Sense::Minimize }
+    num_metabolites: usize,
 }
 
 impl FluxProblem {
-    /// Builds the LP of `model`, with its bounds, constraints and objective.
+    /// Builds the LP of `model`, with its bounds, constraints and objective,
+    /// for the [default solver](crate::solver::default_solver).
     pub fn new(model: &Model) -> FluxProblem {
-        let mut lp = feasible::Model::new(sense(model.maximize));
-        let vars: Vec<Var> =
-            model.reactions.iter().map(|r| lp.add_var((r.lower_bound, r.upper_bound), r.objective_coefficient)).collect();
-        let expr = |terms: &[(usize, f64)]| {
-            let mut e = LinExpr::new();
-            for &(j, c) in terms {
-                e.add_term(vars[j], c);
-            }
-            e
-        };
-        let mass_balance = model.stoichiometry_rows().iter().map(|row| lp.add_constr(expr(row), 0.0)).collect();
-        let constraints =
-            model.constraints.iter().map(|c| lp.add_constr(expr(&c.reactions), (c.lower_bound, c.upper_bound))).collect();
+        let lp = solver::default_solver().backend().expect("the default solver is available");
+        FluxProblem::with_backend(model, lp)
+    }
+
+    /// Like [`FluxProblem::new`], with the given solver; an error if this
+    /// build of fluxome doesn't include it.
+    pub fn with_solver(model: &Model, solver: Solver) -> Result<FluxProblem, Error> {
+        Ok(FluxProblem::with_backend(model, solver.backend()?))
+    }
+
+    /// Builds the LP of `model` in `lp`, an empty LP of any
+    /// [`LpSolver`] backend.
+    ///
+    /// # Panics
+    ///
+    /// If `lp` isn't empty.
+    pub fn with_backend(model: &Model, mut lp: Box<dyn LpSolver>) -> FluxProblem {
+        assert!(lp.num_columns() == 0 && lp.num_rows() == 0, "FluxProblem::with_backend needs an empty LP");
+        for r in &model.reactions {
+            lp.add_column(r.lower_bound, r.upper_bound, 0.0);
+        }
+        let rows = model.stoichiometry_rows();
+        for row in &rows {
+            lp.add_row(row, 0.0, 0.0);
+        }
+        for c in &model.constraints {
+            lp.add_row(&c.reactions, c.lower_bound, c.upper_bound);
+        }
+        let objective: Vec<(usize, f64)> = model
+            .reactions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.objective_coefficient != 0.0)
+            .map(|(j, r)| (j, r.objective_coefficient))
+            .collect();
+        lp.set_objective(&objective, model.maximize);
         let names = Names {
             reactions: model.reaction_ids().clone(),
             metabolites: model.metabolite_ids().clone(),
             constraints: model.constraint_ids().clone(),
         };
-        FluxProblem { lp, names: Arc::new(names), mass_balance, constraints, basis: None, options: Options::default() }
+        FluxProblem { lp, names: Arc::new(names), num_metabolites: rows.len() }
     }
 
     pub fn num_reactions(&self) -> usize {
@@ -207,25 +233,35 @@ impl FluxProblem {
         &self.names.reactions
     }
 
-    /// Solver options used by [`FluxProblem::solve`]; `warm_start` is managed
-    /// by the problem and overridden.
-    pub fn options_mut(&mut self) -> &mut Options {
-        &mut self.options
+    /// The LP backend.
+    pub fn backend(&self) -> &dyn LpSolver {
+        &*self.lp
+    }
+
+    /// The LP backend as its concrete type, for solver-specific settings;
+    /// `None` if the problem uses another solver.
+    pub fn backend_mut<T: LpSolver + 'static>(&mut self) -> Option<&mut T> {
+        self.lp.as_any_mut().downcast_mut::<T>()
+    }
+
+    /// Threads one solve may use; 0 (the default) lets the solver decide.
+    pub fn set_threads(&mut self, threads: usize) {
+        self.lp.set_threads(threads);
+    }
+
+    /// Stops each solve after `limit`, with [`Status::Stopped`].
+    pub fn set_time_limit(&mut self, limit: impl Into<Option<Duration>>) {
+        self.lp.set_time_limit(limit.into());
     }
 
     /// Forgets the warm-start basis, so the next solve starts cold.
     pub fn clear_basis(&mut self) {
-        self.basis = None;
-    }
-
-    /// The underlying feasible model.
-    pub fn lp(&self) -> &feasible::Model {
-        &self.lp
+        self.lp.clear_basis();
     }
 
     /// A reaction's flux bounds.
     pub fn bounds(&self, reaction: impl Key) -> Result<(f64, f64), Error> {
-        Ok(self.lp.bounds(Var::from_index(self.names.reactions.require(reaction)?)))
+        Ok(self.lp.column_bounds(self.names.reactions.require(reaction)?))
     }
 
     /// Sets a reaction's flux bounds: `-10.0..=1000.0`, `..=5.0`, `0.0`, ...
@@ -238,11 +274,11 @@ impl FluxProblem {
     }
 
     pub(crate) fn column_bounds(&self, j: usize) -> (f64, f64) {
-        self.lp.bounds(Var::from_index(j))
+        self.lp.column_bounds(j)
     }
 
     pub(crate) fn set_column_bounds(&mut self, j: usize, lower: f64, upper: f64) {
-        self.lp.set_bounds(Var::from_index(j), (lower, upper));
+        self.lp.set_column_bounds(j, lower, upper);
     }
 
     /// Sets the objective to `(reaction, coefficient)` terms.
@@ -265,75 +301,50 @@ impl FluxProblem {
 
     /// Sets the objective over LP columns (reactions and added columns).
     pub fn set_column_objective(&mut self, terms: &[(usize, f64)], maximize: bool) {
-        let mut e = LinExpr::new();
-        for &(j, c) in terms {
-            e.add_term(Var::from_index(j), c);
-        }
-        self.lp.set_objective(e);
-        self.lp.set_sense(sense(maximize));
+        self.lp.set_objective(terms, maximize);
     }
 
     /// The current objective as `(column, coefficient)`, nonzeros only.
     pub fn objective(&self) -> Vec<(usize, f64)> {
-        self.lp.vars().map(|v| (v.index(), self.lp.obj(v))).filter(|(_, c)| *c != 0.0).collect()
+        self.lp.objective()
     }
 
     pub fn maximizing(&self) -> bool {
-        self.lp.sense() == Sense::Maximize
+        self.lp.maximizing()
     }
 
     /// Adds a column with `bounds` and an objective coefficient. Discards
     /// the warm-start basis.
     pub fn add_column(&mut self, bounds: impl IntoBounds, objective: f64) -> Column {
-        self.basis = None;
-        Column(self.lp.add_var(bounds, objective))
+        let (lower, upper) = bounds.into_bounds();
+        Column(self.lp.add_column(lower, upper, objective))
     }
 
     /// Adds the row `bounds ∋ sum c * x[column]`. Discards the warm-start
     /// basis.
     pub fn add_row(&mut self, terms: &[(usize, f64)], bounds: impl IntoBounds) -> Row {
-        self.basis = None;
-        let mut e = LinExpr::new();
-        for &(j, c) in terms {
-            e.add_term(Var::from_index(j), c);
-        }
-        Row(self.lp.add_constr(e, bounds))
+        let (lower, upper) = bounds.into_bounds();
+        Row(self.lp.add_row(terms, lower, upper))
     }
 
     pub fn set_row_bounds(&mut self, row: Row, bounds: impl IntoBounds) {
-        self.lp.set_constr_bounds(row.0, bounds);
+        let (lower, upper) = bounds.into_bounds();
+        self.lp.set_row_bounds(row.0, lower, upper);
     }
 
-    /// Solves from the last optimal basis if there is one. A numerical
-    /// failure from a warm start is retried cold.
+    /// Solves, starting from the last optimal basis if there is one.
     pub fn solve(&mut self) -> Result<Solution, Error> {
-        let mut warm = self.options.clone();
-        warm.warm_start = self.basis.clone();
-        let outcome = match self.lp.solve(&warm) {
-            Err(_) if warm.warm_start.is_some() => self.lp.solve(&self.options),
-            r => r,
-        }
-        .map_err(|e| Error::Solver(e.to_string()))?;
-        let sol = match outcome {
-            Outcome::Optimal(sol) => sol,
-            Outcome::Infeasible => return Err(Error::NotOptimal(Status::Infeasible)),
-            Outcome::Unbounded => return Err(Error::NotOptimal(Status::Unbounded)),
-            Outcome::Stopped { .. } => return Err(Error::NotOptimal(Status::Stopped)),
-        };
-        if let Some(b) = sol.basis() {
-            self.basis = Some(b.clone());
-        }
+        let sol = self.lp.solve()?;
         let n = self.num_reactions();
-        let values = sol.values().to_vec();
-        let duals = |rows: &[Constr]| rows.iter().map(|&c| sol.dual(c)).collect::<Option<Vec<f64>>>();
+        let (m, k) = (self.num_metabolites, self.names.constraints.len());
         Ok(Solution {
-            objective: sol.objective(),
-            fluxes: values[..n].to_vec(),
-            shadow_prices: duals(&self.mass_balance),
-            constraint_duals: duals(&self.constraints),
-            reduced_costs: (0..n).map(|j| sol.reduced_cost(Var::from_index(j))).collect(),
-            iterations: sol.stats().iterations,
-            values,
+            objective: sol.objective,
+            fluxes: sol.values[..n].to_vec(),
+            shadow_prices: sol.row_duals.as_ref().map(|y| y[..m].to_vec()),
+            constraint_duals: sol.row_duals.as_ref().map(|y| y[m..m + k].to_vec()),
+            reduced_costs: sol.reduced_costs.map(|d| d[..n].to_vec()),
+            iterations: sol.iterations,
+            values: sol.values,
             names: self.names.clone(),
         })
     }

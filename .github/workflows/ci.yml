@@ -122,6 +122,34 @@ jobs:
           ! $fluxome fva "$data/e_coli_core.json" pgk 2> err.txt
           grep -q 'did you mean "PGK"' err.txt
 
+  # The HiGHS backend builds HiGHS from source (cmake, C++) and must agree
+  # with feasible (tests/solvers.rs).
+  highs:
+    name: test (HiGHS backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fluxome
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
+          ref: ${{ vars.FEASIBLE_REF || 'main' }}
+          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
+          path: glpk-rs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fluxome
+      - run: cargo clippy --workspace --all-targets --locked --features fluxome/highs -- -D warnings
+      - run: cargo test --workspace --release --locked --features fluxome/highs
+      - name: CLI with --solver highs
+        run: |
+          growth=$(target/release/fluxome fba crates/fluxome/tests/data/e_coli_core.json --solver highs | awk -F'\t' '$1 == "# objective" { print $2 }')
+          awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
+
   # The rust-version in Cargo.toml must build.
   msrv:
     name: MSRV (1.88)

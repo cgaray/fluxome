@@ -24,7 +24,7 @@ FBA's optimal *value* is unique, but the *fluxes* usually aren't: many flux dist
 
 ## Shadow prices
 
-A metabolite's shadow price says how much the objective would change per unit of that metabolite supplied for free. The dual of an extra constraint likewise says what one more unit of capacity is worth. The values and signs are those reported by feasible for a problem in the model's sense. Check the sign convention on a case you know before relying on it.
+A metabolite's shadow price says how much the objective would change per unit of that metabolite supplied for free. The dual of an extra constraint likewise says what one more unit of capacity is worth. Duals are sensitivities in the problem's own sense, and every [solver](solvers.md) reports them with the same signs: when maximizing, a binding upper limit has a nonnegative dual.
 
 ## Solving many variants
 
@@ -57,7 +57,7 @@ A `FluxProblem` keeps the optimal basis of each solve, and the next solve starts
 | `bounds("EX_o2_e")?` | reads them |
 | `maximize("ATPM")?`, `minimize(..)?`, `set_objective(terms, max)?` | changes the objective |
 | `solve()?`, `optimize()?` | solves, returning the `Solution` or only its objective |
-| `options_mut()` | feasible's solver options: time limits, tolerances, method |
+| `set_time_limit(..)`, `set_threads(..)` | solver settings ([Solvers](solvers.md)) |
 | `add_column`, `add_row` | auxiliary variables and rows for new analyses ([How it works](../how-it-works/lp.md)) |
 
 Adding rows or columns discards the stored basis, so add them once, before a series of solves. A `FluxProblem` can be cloned: one copy per thread is how fluxome parallelizes FVA and deletion scans.

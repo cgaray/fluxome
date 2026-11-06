@@ -7,13 +7,15 @@
 //! others `|v|` is `v` or `-v`.
 
 use crate::analysis::keep_optimum;
-use crate::{Error, FluxProblem, Model, Solution};
+use crate::analysis::problem_for;
+use crate::{Error, FluxProblem, Model, Solution, Solver};
 
 /// Parsimonious FBA of a model; see [`Model::pfba`].
 #[must_use = "call .run() to solve"]
 pub struct Pfba<'a> {
     model: &'a Model,
     fraction: f64,
+    solver: Option<Solver>,
 }
 
 impl Model {
@@ -22,7 +24,7 @@ impl Model {
     /// objective 5% below its optimum. The solution's `objective` is the
     /// model's objective, and [`Solution::total_flux`] the minimized sum.
     pub fn pfba(&self) -> Pfba<'_> {
-        Pfba { model: self, fraction: 1.0 }
+        Pfba { model: self, fraction: 1.0, solver: None }
     }
 }
 
@@ -33,8 +35,14 @@ impl Pfba<'_> {
         self
     }
 
+    /// Solve with this solver instead of the default.
+    pub fn solver(mut self, solver: Solver) -> Self {
+        self.solver = Some(solver);
+        self
+    }
+
     pub fn run(self) -> Result<Solution, Error> {
-        let mut p = FluxProblem::new(self.model);
+        let mut p = problem_for(self.model, self.solver)?;
         let z = p.optimize()?;
         pfba_on(&mut p, z, self.fraction)
     }

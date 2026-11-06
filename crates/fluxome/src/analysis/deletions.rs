@@ -1,12 +1,16 @@
 //! Gene and reaction deletions: the optimum of the model's objective with the
 //! deleted reactions' fluxes fixed to 0. A gene deletion removes every
 //! reaction whose rule fails without the gene.
+//!
+//! Only deletions that remove a reaction carrying flux in the parsimonious
+//! wild-type solution need an LP; for the others the optimum is unchanged.
 
 use std::fmt;
 
-use crate::analysis::{objective_or_infeasible, par_map};
+use crate::analysis::pfba::pfba_on;
+use crate::analysis::{objective_or_infeasible, par_map, problem_for};
 use crate::ids::Key;
-use crate::{Error, FluxProblem, Model};
+use crate::{Error, FluxProblem, Model, Solver};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -21,6 +25,7 @@ pub struct Deletions<'a> {
     target: Target,
     only: Option<Vec<Box<dyn Key + 'a>>>,
     pairs: bool,
+    solver: Option<Solver>,
 }
 
 impl Model {
@@ -29,7 +34,7 @@ impl Model {
     /// restrict the scan with `.only(["b1779", "b4025"])`, and delete every
     /// pair instead of single ones with `.pairs()`.
     pub fn deletions(&self) -> Deletions<'_> {
-        Deletions { model: self, target: Target::Genes, only: None, pairs: false }
+        Deletions { model: self, target: Target::Genes, only: None, pairs: false, solver: None }
     }
 }
 
@@ -58,6 +63,12 @@ impl<'a> Deletions<'a> {
         self
     }
 
+    /// Solve with this solver instead of the default.
+    pub fn solver(mut self, solver: Solver) -> Self {
+        self.solver = Some(solver);
+        self
+    }
+
     pub fn run(self) -> Result<DeletionResult, Error> {
         let m = self.model;
         let ids = match self.target {
@@ -80,20 +91,20 @@ impl<'a> Deletions<'a> {
             items.iter().map(|&x| vec![x]).collect()
         };
 
-        let mut p = FluxProblem::new(m);
+        let mut p = problem_for(m, self.solver)?;
         let wild_type = p.optimize()?;
+        // a deletion that only removes reactions without flux in some
+        // optimal solution keeps the optimum; the parsimonious solution has
+        // the fewest active reactions, so it settles the most deletions
+        let mut parsimonious = p.clone();
+        let active = pfba_on(&mut parsimonious, wild_type, 1.0)?.fluxes;
         let target = self.target;
         let objectives = par_map(&p, &sets, |p, set| {
             let reactions = match target {
                 Target::Genes => m.reactions_disabled_by(set),
                 Target::Reactions => set.clone(),
             };
-            if reactions.is_empty() {
-                // nothing is removed
-                Ok(Some(wild_type))
-            } else {
-                blocked_optimum(p, &reactions)
-            }
+            if reactions.iter().all(|&j| active[j].abs() <= 1e-9) { Ok(Some(wild_type)) } else { blocked_optimum(p, &reactions) }
         });
         let deletions = sets
             .into_iter()

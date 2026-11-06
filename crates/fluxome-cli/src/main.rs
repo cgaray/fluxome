@@ -9,8 +9,9 @@ use std::io::{BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fluxome::{DeletionResult, Error, Model, Solution};
+use fluxome::{DeletionResult, Error, Model, Solution, Solver};
 use serde_json::{Map, Value, json};
 use style::{Align, Style, Table, fields, num, short};
 
@@ -28,6 +29,15 @@ struct Cli {
     /// When to use color in the terminal.
     #[arg(long, global = true, value_enum, default_value_t = ColorChoice::Auto)]
     color: ColorChoice,
+    /// LP solver.
+    #[arg(long, global = true, env = "FLUXOME_SOLVER", default_value = "feasible", value_parser = solver_parser())]
+    solver: Solver,
+}
+
+/// The solvers of this build, as `--solver` values.
+fn solver_parser() -> impl TypedValueParser<Value = Solver> {
+    let names: Vec<&'static str> = Solver::available().map(|s| s.name()).collect();
+    clap::builder::PossibleValuesParser::new(names).map(|s| s.parse::<Solver>().expect("a listed solver"))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -407,6 +417,7 @@ impl<W: Write> Out<W> {
 }
 
 fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn std::error::Error>> {
+    fluxome::solver::set_default_solver(cli.solver)?;
     match &cli.command {
         Command::Info { input } => out.info(&read(input, err)?)?,
         Command::Fba { input, all } => {

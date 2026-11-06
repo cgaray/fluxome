@@ -3,13 +3,15 @@
 //!
 //! The objective is fixed with one added row, then every reaction is
 //! minimized and maximized; solves run in parallel, each thread
-//! warm-starting from its previous solve.
+//! warm-starting from its previous solve. A reaction that some solution
+//! already has at its bound needs no LP for that side.
 
 use std::ops::Index;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::analysis::{keep_optimum, par_map};
+use crate::analysis::{keep_optimum, par_map, problem_for};
 use crate::ids::{Ids, Key};
-use crate::{Error, FluxProblem, Model};
+use crate::{Error, FluxProblem, Model, Solver};
 
 /// Flux variability analysis of a model; see [`Model::fva`].
 #[must_use = "call .run() to solve"]
@@ -17,6 +19,7 @@ pub struct Fva<'a> {
     model: &'a Model,
     fraction: f64,
     reactions: Option<Result<Vec<usize>, Error>>,
+    solver: Option<Solver>,
 }
 
 impl Model {
@@ -25,7 +28,7 @@ impl Model {
     /// `.reactions(["PGI", "PFK"])`, and relax the optimum with
     /// `.fraction(0.9)`.
     pub fn fva(&self) -> Fva<'_> {
-        Fva { model: self, fraction: 1.0, reactions: None }
+        Fva { model: self, fraction: 1.0, reactions: None, solver: None }
     }
 }
 
@@ -43,6 +46,12 @@ impl Fva<'_> {
         self
     }
 
+    /// Solve with this solver instead of the default.
+    pub fn solver(mut self, solver: Solver) -> Self {
+        self.solver = Some(solver);
+        self
+    }
+
     pub fn run(self) -> Result<FvaResult, Error> {
         let reactions = match self.reactions {
             Some(r) => r?,
@@ -51,29 +60,38 @@ impl Fva<'_> {
         if !(0.0..=1.0).contains(&self.fraction) {
             return Err(Error::Model(format!("fraction of the optimum {} is not in [0, 1]", self.fraction)));
         }
-        let mut p = FluxProblem::new(self.model);
-        let optimum = match p.optimize() {
+        let mut p = problem_for(self.model, self.solver)?;
+        let first = match p.solve() {
             // the whole feasible space doesn't need a finite optimum
-            Err(e) if e.is_unbounded() && self.fraction == 0.0 => {
-                if p.maximizing() {
-                    f64::INFINITY
-                } else {
-                    f64::NEG_INFINITY
-                }
-            }
-            r => r?,
+            Err(e) if e.is_unbounded() && self.fraction == 0.0 => None,
+            r => Some(r?),
         };
+        let optimum = match &first {
+            Some(sol) => sol.objective,
+            None if p.maximizing() => f64::INFINITY,
+            None => f64::NEG_INFINITY,
+        };
+        let witnesses = Witnesses::new(&p);
         if self.fraction > 0.0 {
             keep_optimum(&mut p, optimum, self.fraction)?;
             // re-solve once so the threads' copies start from a basis of this shape
-            p.optimize()?;
+            witnesses.note(&p.solve()?.fluxes);
+        } else if let Some(sol) = &first {
+            witnesses.note(&sol.fluxes);
         }
         let ranges = par_map(&p, &reactions, |p, &j| -> Result<(f64, f64), Error> {
             let mut extreme = |maximize: bool| {
+                if let Some(bound) = witnesses.known(j, maximize) {
+                    return Ok(bound);
+                }
                 p.set_column_objective(&[(j, 1.0)], maximize);
-                match p.optimize() {
+                match p.solve() {
+                    Ok(sol) => {
+                        witnesses.note(&sol.fluxes);
+                        Ok(sol.objective)
+                    }
                     Err(e) if e.is_unbounded() => Ok(if maximize { f64::INFINITY } else { f64::NEG_INFINITY }),
-                    r => r,
+                    Err(e) => Err(e),
                 }
             };
             Ok((extreme(false)?, extreme(true)?))
@@ -81,6 +99,48 @@ impl Fva<'_> {
         .into_iter()
         .collect::<Result<_, _>>()?;
         Ok(FvaResult { optimum, reactions, ranges, ids: self.model.reaction_ids().clone() })
+    }
+}
+
+/// Which reactions some solution in the optimal face has at a bound: that
+/// bound is then the reaction's minimum or maximum, and its LP can be
+/// skipped. Every solve of the scan contributes, so the later reactions of
+/// a scan often need no LP at all.
+struct Witnesses {
+    bounds: Vec<(f64, f64)>,
+    at_lower: Vec<AtomicBool>,
+    at_upper: Vec<AtomicBool>,
+}
+
+impl Witnesses {
+    fn new(p: &FluxProblem) -> Witnesses {
+        let n = p.num_reactions();
+        Witnesses {
+            bounds: (0..n).map(|j| p.column_bounds(j)).collect(),
+            at_lower: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            at_upper: (0..n).map(|_| AtomicBool::new(false)).collect(),
+        }
+    }
+
+    fn note(&self, fluxes: &[f64]) {
+        let hits = |v: f64, bound: f64| bound.is_finite() && (v - bound).abs() <= 1e-9 * bound.abs().max(1.0);
+        for (j, (&v, &(lo, hi))) in fluxes.iter().zip(&self.bounds).enumerate() {
+            if hits(v, lo) {
+                self.at_lower[j].store(true, Ordering::Relaxed);
+            }
+            if hits(v, hi) {
+                self.at_upper[j].store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn known(&self, j: usize, maximize: bool) -> Option<f64> {
+        let (lo, hi) = self.bounds[j];
+        if maximize {
+            self.at_upper[j].load(Ordering::Relaxed).then_some(hi)
+        } else {
+            self.at_lower[j].load(Ordering::Relaxed).then_some(lo)
+        }
     }
 }
 
