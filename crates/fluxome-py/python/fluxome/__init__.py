@@ -46,6 +46,7 @@ from ._fluxome import (
     read,
     set_default_solver,
     solvers,
+    steadycom,
 )
 
 __all__ = [
@@ -80,4 +81,5 @@ __all__ = [
     "read",
     "set_default_solver",
     "solvers",
+    "steadycom",
 ]

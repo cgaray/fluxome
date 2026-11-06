@@ -26,6 +26,7 @@ fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 | `fluxome fastcc MODEL` | [consistent reactions](guide/expression.md#context-specific-models-fastcore) (`--out FILE` writes the consistent model) |
 | `fluxome fastcore MODEL CORE...` | a context-specific model around the core (`@FILE` for ids from a file, `--out FILE`) |
 | `fluxome dfba MODEL --metabolite EX=MM` | [dynamic FBA](guide/dfba.md) of a batch culture (`--uptake EX=VMAX:KM`, `--biomass`, `--step`, `--until`) |
+| `fluxome community MODEL MODEL...` | [SteadyCom](guide/community.md): community growth and abundances (`--names a,b`) |
 | `fluxome convert MODEL OUT` | write the model as COBRA JSON (`.json`), SBML (`.xml`, `.sbml`) or a COBRA Toolbox MATLAB file (`.mat`) |
 
 Options for every command:

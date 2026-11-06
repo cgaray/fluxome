@@ -834,3 +834,9 @@ def test_optknock(model):
     assert sorted(d["knockouts"]) == ["CO2t", "PGI"]
     assert math.isclose(d["production"], 9.6076, abs_tol=1e-3)
     assert d["guaranteed"] <= d["production"] + 1e-9
+
+
+def test_steadycom(model):
+    r = fluxome.steadycom({"a": model, "b": model.copy()})
+    assert math.isclose(r["growth"], GROWTH, abs_tol=1e-5)
+    assert math.isclose(sum(r["abundances"].values()), 1.0, abs_tol=1e-6)

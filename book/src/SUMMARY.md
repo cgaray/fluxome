@@ -15,6 +15,7 @@
 - [Dynamic FBA](guide/dfba.md)
 - [Envelopes and media](guide/envelopes.md)
 - [Strain design](guide/strain-design.md)
+- [Communities](guide/community.md)
 - [Extra constraints](guide/constraints.md)
 - [Model quality](guide/quality.md)
 - [Solvers](guide/solvers.md)

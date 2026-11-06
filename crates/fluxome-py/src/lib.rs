@@ -104,6 +104,49 @@ fn set_default_solver(name: &str) -> PyResult<()> {
     fluxome::solver::set_default_solver(s).or_raise()
 }
 
+/// SteadyCom: the growth rate and abundances of a community of models
+/// that share their external compartment `e`. `members` maps names to
+/// models (a dict, or `(name, model)` pairs). Returns a dict with `growth`
+/// and `abundances` (name to fraction of the biomass).
+#[pyfunction]
+#[pyo3(signature = (members, *, solver = None))]
+fn steadycom<'py>(
+    py: Python<'py>,
+    members: &Bound<'py, PyAny>,
+    solver: Option<&str>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let solver = parse_solver(solver)?;
+    let items = match members.cast::<pyo3::types::PyDict>() {
+        Ok(d) => d.items().into_any(),
+        Err(_) => members.clone(),
+    };
+    let mut names = Vec::new();
+    let mut models = Vec::new();
+    for item in items.try_iter()? {
+        let (name, model): (String, PyRef<'_, PyModel>) = item?.extract()?;
+        names.push(name);
+        models.push(model.inner.clone());
+    }
+    let r = py
+        .detach(|| {
+            let community = fluxome::Community::new(names.iter().map(String::as_str).zip(&models))?;
+            let mut sc = community.steadycom();
+            if let Some(s) = solver {
+                sc = sc.solver(s);
+            }
+            sc.run()
+        })
+        .or_raise()?;
+    let out = pyo3::types::PyDict::new(py);
+    out.set_item("growth", r.growth)?;
+    let ab = pyo3::types::PyDict::new(py);
+    for (n, x) in r.abundances {
+        ab.set_item(n, x)?;
+    }
+    out.set_item("abundances", ab)?;
+    Ok(out)
+}
+
 #[pymodule]
 fn _fluxome(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
@@ -112,6 +155,7 @@ fn _fluxome(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solvers, m)?)?;
     m.add_function(wrap_pyfunction!(default_solver, m)?)?;
     m.add_function(wrap_pyfunction!(set_default_solver, m)?)?;
+    m.add_function(wrap_pyfunction!(steadycom, m)?)?;
     m.add("SolverError", py.get_type::<SolverError>())?;
     m.add("Infeasible", py.get_type::<Infeasible>())?;
     m.add("Unbounded", py.get_type::<Unbounded>())?;

@@ -15,6 +15,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - The `fluxome` command.
 - Dynamic FBA of batch cultures.
 - Gap-filling (MILP, with alternatives).
+- Communities with SteadyCom.
 - OptKnock (reaction knockouts), checked against brute force.
 - FASTCC and FASTCORE (context-specific models).
 - Loopless FVA (exact: CycleFreeFlux, then the loop-law MILP where needed).
@@ -37,6 +38,6 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 | Expression data | E-Flux2 and SPOT as linear variants |
 | Model files | RAVEN YAML; MAT v7.3 (HDF5) |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |
-| Further out | thermodynamic FBA, more strain design (OptGene, gene knockouts, FSEOF), community models |
+| Further out | thermodynamic FBA, more strain design (OptGene, gene knockouts, FSEOF), community methods beyond SteadyCom (cooperative trade-off, MICOM) |
 
 feasible has no quadratic programming, so methods that need it (MOMA, E-Flux2, SPOT, MICOM) use or are planned as linear reformulations. The survey lists each one's standard form and its linear alternative.

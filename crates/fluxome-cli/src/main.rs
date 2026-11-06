@@ -286,6 +286,16 @@ enum Command {
         #[arg(long, value_delimiter = ',')]
         candidates: Vec<String>,
     },
+    /// SteadyCom: the growth rate and abundances of a community of models
+    /// sharing their external compartment.
+    Community {
+        /// Member models (two or more).
+        #[arg(required = true, num_args = 2..)]
+        models: Vec<PathBuf>,
+        /// Member names, comma-separated (default: the file stems).
+        #[arg(long, value_delimiter = ',')]
+        names: Vec<String>,
+    },
     /// FASTCC: the consistent reactions (those that can carry flux).
     Fastcc {
         #[command(flatten)]
@@ -1362,6 +1372,41 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 }
             }
         }
+        Command::Community { models, names } => {
+            let read: Vec<Model> = models.iter().map(fluxome::read).collect::<Result<_, _>>()?;
+            let names: Vec<String> = if names.is_empty() {
+                models.iter().map(|p| p.file_stem().map_or("member".into(), |s| s.to_string_lossy().replace("__", "_"))).collect()
+            } else if names.len() == models.len() {
+                names.clone()
+            } else {
+                return Err(format!("{} names for {} models", names.len(), models.len()).into());
+            };
+            let community = fluxome::Community::new(names.iter().map(String::as_str).zip(&read))?;
+            let r = community.steadycom().run()?;
+            match out.format {
+                Format::Json => {
+                    let ab: Map<String, Value> = r.abundances.iter().map(|(n, x)| (n.clone(), json!(x))).collect();
+                    writeln!(out.w, "{}", json!({"growth": r.growth, "abundances": ab}))?
+                }
+                Format::Tsv => {
+                    writeln!(out.w, "# growth\t{}", r.growth)?;
+                    writeln!(out.w, "member\tabundance")?;
+                    for (n, x) in &r.abundances {
+                        writeln!(out.w, "{n}\t{x}")?;
+                    }
+                }
+                Format::Pretty => {
+                    let s = out.style;
+                    write!(out.w, "{}", fields(s, &[("community growth", s.bold(&num(r.growth)))]))?;
+                    writeln!(out.w)?;
+                    let mut t = Table::new(&[("member", Align::Left), ("abundance", Align::Right)]);
+                    for (n, x) in &r.abundances {
+                        t.row(vec![n.clone(), format!("{:.2}%", 100.0 * x)]);
+                    }
+                    write!(out.w, "{}", t.render(s))?;
+                }
+            }
+        }
         Command::Fastcc { input, out: path } => {
             let m = read(input, err)?;
             let kept = m.fastcc().run()?;
@@ -1489,6 +1534,7 @@ fn main() -> ExitCode {
         | Command::Plane { input, .. }
         | Command::Medium { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
+        Command::Community { models, .. } => models[0].clone(),
     };
     let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };
     match run(cli, &mut out, err_style) {

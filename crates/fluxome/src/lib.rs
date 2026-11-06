@@ -41,6 +41,7 @@
 pub mod analysis;
 mod build;
 pub mod check;
+pub mod community;
 mod error;
 pub mod expression;
 pub mod formula;
@@ -60,6 +61,7 @@ pub use analysis::sampling::{Sampler, Samples};
 pub use analysis::summary::{Exchange, FluxSummary};
 pub use build::ReactionMut;
 pub use check::{Check, Finding, QualityReport, Verdict};
+pub use community::{Community, CommunityGrowth};
 pub use error::Error;
 pub use expression::eflux::{Eflux, Normalize};
 pub use expression::gimme::{Gimme, GimmeResult};
