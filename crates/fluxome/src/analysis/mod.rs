@@ -9,6 +9,7 @@
 pub mod deletions;
 pub mod fba;
 pub mod fva;
+pub mod moma;
 pub mod pfba;
 
 use rayon::prelude::*;

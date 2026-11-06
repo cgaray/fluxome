@@ -41,7 +41,14 @@ fn analyses_agree() {
     let pfba = model.pfba().run().unwrap();
     let fva = model.fva().fraction(0.9).run().unwrap();
     let deletions = model.deletions().run().unwrap();
+    let wt = model.pfba().run().unwrap();
+    let mutant = model.without_genes(["b4025"]).unwrap();
+    let moma = mutant.moma(&wt).run().unwrap();
     for solver in others() {
+        let m = mutant.moma(&wt).solver(solver).run().unwrap();
+        assert!(close(m.objective, moma.objective, 1e-6), "{solver}: MOMA growth {} vs {}", m.objective, moma.objective);
+        let r = mutant.room(&wt).solver(solver).run().unwrap();
+        assert!(r.objective > 0.8, "{solver}: ROOM growth {}", r.objective);
         let p = model.pfba().solver(solver).run().unwrap();
         assert!(close(p.total_flux(), pfba.total_flux(), 1e-6), "{solver}: pFBA total flux");
         let f = model.fva().fraction(0.9).solver(solver).run().unwrap();

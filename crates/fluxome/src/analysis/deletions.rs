@@ -7,10 +7,19 @@
 
 use std::fmt;
 
+use crate::analysis::moma::{model_objective, moma_problem, room_problem};
 use crate::analysis::pfba::pfba_on;
 use crate::analysis::{objective_or_infeasible, par_map, problem_for};
 use crate::ids::Key;
 use crate::{Error, FluxProblem, Model, Solver};
+
+/// How a deletion's phenotype is predicted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phenotype {
+    Optimal,
+    Moma,
+    Room,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -25,6 +34,7 @@ pub struct Deletions<'a> {
     target: Target,
     only: Option<Vec<Box<dyn Key + 'a>>>,
     pairs: bool,
+    phenotype: Phenotype,
     solver: Option<Solver>,
 }
 
@@ -34,7 +44,7 @@ impl Model {
     /// restrict the scan with `.only(["b1779", "b4025"])`, and delete every
     /// pair instead of single ones with `.pairs()`.
     pub fn deletions(&self) -> Deletions<'_> {
-        Deletions { model: self, target: Target::Genes, only: None, pairs: false, solver: None }
+        Deletions { model: self, target: Target::Genes, only: None, pairs: false, phenotype: Phenotype::Optimal, solver: None }
     }
 }
 
@@ -60,6 +70,20 @@ impl<'a> Deletions<'a> {
     /// Delete every unordered pair instead of one at a time.
     pub fn pairs(mut self) -> Self {
         self.pairs = true;
+        self
+    }
+
+    /// Predict each mutant with [linear MOMA](Model::moma) instead of FBA:
+    /// the objective's value at the fluxes closest to the wild type's pFBA
+    /// solution.
+    pub fn moma(mut self) -> Self {
+        self.phenotype = Phenotype::Moma;
+        self
+    }
+
+    /// Predict each mutant with [ROOM](Model::room) (a MILP per deletion).
+    pub fn room(mut self) -> Self {
+        self.phenotype = Phenotype::Room;
         self
     }
 
@@ -99,12 +123,30 @@ impl<'a> Deletions<'a> {
         let mut parsimonious = p.clone();
         let active = pfba_on(&mut parsimonious, wild_type, 1.0)?.fluxes;
         let target = self.target;
+        let phenotype = self.phenotype;
+        let p = match phenotype {
+            Phenotype::Optimal => p,
+            Phenotype::Moma => moma_problem(m, &active, self.solver)?,
+            Phenotype::Room => room_problem(m, &active, 0.03, 0.001, false, self.solver)?,
+        };
         let objectives = par_map(&p, &sets, |p, set| {
             let reactions = match target {
                 Target::Genes => m.reactions_disabled_by(set),
                 Target::Reactions => set.clone(),
             };
-            if reactions.iter().all(|&j| active[j].abs() <= 1e-9) { Ok(Some(wild_type)) } else { blocked_optimum(p, &reactions) }
+            if reactions.iter().all(|&j| active[j].abs() <= 1e-9) {
+                // the wild type's fluxes stay feasible (and, for MOMA and
+                // ROOM, at distance 0)
+                return Ok(Some(wild_type));
+            }
+            match phenotype {
+                Phenotype::Optimal => blocked_optimum(p, &reactions),
+                _ => blocked(p, &reactions, |p| match p.solve() {
+                    Ok(sol) => Ok(Some(model_objective(m, &sol.fluxes))),
+                    Err(e) if e.is_infeasible() => Ok(None),
+                    Err(e) => Err(e),
+                }),
+            }
         });
         let deletions = sets
             .into_iter()
@@ -125,11 +167,17 @@ impl<'a> Deletions<'a> {
 
 /// Optimum with `reactions` blocked, restoring their bounds afterwards.
 fn blocked_optimum(p: &mut FluxProblem, reactions: &[usize]) -> Result<Option<f64>, Error> {
+    blocked(p, reactions, objective_or_infeasible)
+}
+
+/// `f` of the problem with `reactions` blocked, restoring their bounds
+/// afterwards.
+fn blocked<T>(p: &mut FluxProblem, reactions: &[usize], f: impl FnOnce(&mut FluxProblem) -> T) -> T {
     let saved: Vec<(f64, f64)> = reactions.iter().map(|&j| p.column_bounds(j)).collect();
     for &j in reactions {
         p.set_column_bounds(j, 0.0, 0.0);
     }
-    let z = objective_or_infeasible(p);
+    let z = f(p);
     for (&j, (lb, ub)) in reactions.iter().zip(saved) {
         p.set_column_bounds(j, lb, ub);
     }

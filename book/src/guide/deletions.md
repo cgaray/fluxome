@@ -117,3 +117,31 @@ $ fluxome delete e_coli_core.xml --reactions PGI ATPM
 ```
 
 `ATPM` is the non-growth-associated maintenance demand, a fixed drain of ATP. Removing it frees that ATP for growth. It's a reminder that "deletion" means the flux is fixed to zero, whatever the reaction represents.
+
+## Beyond optimal growth: MOMA and ROOM
+
+FBA assumes that a mutant immediately reaches a new optimum. Right after a knockout, a cell is more likely to stay close to its old metabolism. Two methods predict that, starting from the wild type's fluxes \\(w\\), usually its [pFBA](pfba-fva.md#parsimonious-fba) solution:
+
+- **Linear MOMA** (Segrè et al. 2002) gives the feasible fluxes closest to \\(w\\): it minimizes \\(\sum_j \lvert v_j - w_j \rvert\\). The original MOMA used the squared distance, a QP. The 1-norm version needs only an LP and is the one cobrapy's `linear=True` solves.
+- **ROOM** (Shlomi et al. 2005) gives the fluxes with the fewest *significant* changes. A flux changes significantly when it leaves \\(w \pm (\delta \lvert w \rvert + \epsilon)\\), with \\(\delta = 0.03\\) and \\(\epsilon = 0.001\\) by default. ROOM is a MILP with one binary variable per reaction. `.linear()` solves its LP relaxation, which is faster but approximate.
+
+```rust,noplayground
+let wild_type = model.pfba().run()?;
+let mutant = model.without_genes(["b4025"])?;      // pgi
+let moma = mutant.moma(&wild_type).run()?;
+let room = mutant.room(&wild_type).delta(0.05).run()?;
+println!("growth: FBA {:.4}, MOMA {:.4}, ROOM {:.4}", mutant.fba()?.objective, moma.objective, room.objective);
+```
+
+`without_genes` and `without_reactions` give a copy of the model with the deleted reactions blocked. The `objective` of a MOMA or ROOM solution is the model's objective at the predicted fluxes, as for pFBA.
+
+Deletion scans take either method:
+
+```text
+$ fluxome delete e_coli_core.json b4025 b0767 --moma
+  gene    objective   of wild type
+  b4025      0.8426          96.4%
+  b0767      0.8322          95.2%
+```
+
+In code, the scan is `model.deletions().moma().run()?` (or `.room()`). The scan builds the MOMA or ROOM problem once and warm-starts each deletion from the last one. A deletion that only removes reactions without flux in the wild type needs no solve at all, because the wild type's fluxes remain the closest feasible solution.

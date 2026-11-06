@@ -20,6 +20,7 @@ struct Mirror {
     lower: Vec<f64>,
     upper: Vec<f64>,
     cost: Vec<f64>,
+    integer: Vec<bool>,
     rows: Vec<(Vec<HighsInt>, Vec<f64>, f64, f64)>,
     maximize: bool,
     threads: usize,
@@ -59,6 +60,7 @@ impl HighsLp {
             lower: vec![],
             upper: vec![],
             cost: vec![],
+            integer: vec![],
             rows: vec![],
             maximize: true,
             threads: 0,
@@ -128,6 +130,9 @@ impl LpSolver for HighsLp {
         lp.configure();
         for j in 0..m.cost.len() {
             lp.add_column(m.lower[j], m.upper[j], m.cost[j]);
+            if m.integer[j] {
+                lp.set_integer(j, true);
+            }
         }
         for (idx, val, lower, upper) in &m.rows {
             // SAFETY: index and value arrays have the same length.
@@ -161,6 +166,7 @@ impl LpSolver for HighsLp {
         m.lower.push(lower);
         m.upper.push(upper);
         m.cost.push(objective);
+        m.integer.push(false);
         m.basis = None;
         m.cost.len() - 1
     }
@@ -232,8 +238,15 @@ impl LpSolver for HighsLp {
         self.mirror.maximize
     }
 
+    fn set_integer(&mut self, column: usize, integer: bool) {
+        // SAFETY: valid instance; HiGHS checks the index.
+        unsafe { Highs_changeColIntegrality(self.ptr, column as HighsInt, HighsInt::from(integer)) };
+        self.mirror.integer[column] = integer;
+    }
+
     fn solve(&mut self) -> Result<LpSolution, Error> {
         let (n, m) = (self.num_columns(), self.num_rows());
+        let mip = self.mirror.integer.iter().any(|&b| b);
         // SAFETY: valid instance.
         let run = unsafe { Highs_run(self.ptr) };
         if run == STATUS_ERROR {
@@ -266,13 +279,13 @@ impl LpSolver for HighsLp {
             Highs_getSolution(self.ptr, x.as_mut_ptr(), dj.as_mut_ptr(), row_value.as_mut_ptr(), y.as_mut_ptr());
             Highs_getBasis(self.ptr, cols.as_mut_ptr(), rows.as_mut_ptr());
         }
-        self.mirror.basis = Some((cols, rows));
+        self.mirror.basis = if mip { None } else { Some((cols, rows)) };
         let iterations = unsafe { Highs_getSimplexIterationCount(self.ptr) }.max(0) as u64;
         Ok(LpSolution {
             objective: unsafe { Highs_getObjectiveValue(self.ptr) },
             values: x,
-            row_duals: Some(y),
-            reduced_costs: Some(dj),
+            row_duals: (!mip).then_some(y),
+            reduced_costs: (!mip).then_some(dj),
             iterations,
         })
     }

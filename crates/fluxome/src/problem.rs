@@ -327,6 +327,12 @@ impl FluxProblem {
         Row(self.lp.add_row(terms, lower, upper))
     }
 
+    /// Makes an LP column (a reaction or an added column) integer, turning
+    /// the problem into a MILP, or continuous again.
+    pub fn set_integer(&mut self, column: usize, integer: bool) {
+        self.lp.set_integer(column, integer);
+    }
+
     pub fn set_row_bounds(&mut self, row: Row, bounds: impl IntoBounds) {
         let (lower, upper) = bounds.into_bounds();
         self.lp.set_row_bounds(row.0, lower, upper);

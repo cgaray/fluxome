@@ -108,9 +108,15 @@ impl LpSolver for FeasibleLp {
         self.lp.sense() == Sense::Maximize
     }
 
+    fn set_integer(&mut self, column: usize, integer: bool) {
+        self.lp.set_integer(Var::from_index(column), integer);
+    }
+
     fn solve(&mut self) -> Result<LpSolution, Error> {
         let mut warm = self.options.clone();
-        warm.warm_start = self.basis.clone();
+        if !self.lp.has_integers() {
+            warm.warm_start = self.basis.clone();
+        }
         let outcome = match self.lp.solve(&warm) {
             // a numerical failure from a warm start is retried cold
             Err(_) if warm.warm_start.is_some() => self.lp.solve(&self.options),
@@ -123,14 +129,15 @@ impl LpSolver for FeasibleLp {
             Outcome::Unbounded => return Err(not_optimal(Status::Unbounded)),
             Outcome::Stopped { .. } => return Err(not_optimal(Status::Stopped)),
         };
-        if let Some(b) = sol.basis() {
+        let mip = self.lp.has_integers();
+        if let Some(b) = sol.basis().filter(|_| !mip) {
             self.basis = Some(b.clone());
         }
         Ok(LpSolution {
             objective: sol.objective(),
             values: sol.values().to_vec(),
-            row_duals: self.lp.constrs().map(|c| sol.dual(c)).collect(),
-            reduced_costs: self.lp.vars().map(|v| sol.reduced_cost(v)).collect(),
+            row_duals: if mip { None } else { self.lp.constrs().map(|c| sol.dual(c)).collect() },
+            reduced_costs: if mip { None } else { self.lp.vars().map(|v| sol.reduced_cost(v)).collect() },
             iterations: sol.stats().iterations,
         })
     }

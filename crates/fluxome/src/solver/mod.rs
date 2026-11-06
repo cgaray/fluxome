@@ -160,6 +160,9 @@ pub trait LpSolver: Send + Sync + fmt::Debug {
     /// The objective's nonzero `(column, coefficient)` terms.
     fn objective(&self) -> Vec<(usize, f64)>;
     fn maximizing(&self) -> bool;
+    /// Makes a column integer (a MILP) or continuous again. Solves of a
+    /// MILP report no duals.
+    fn set_integer(&mut self, column: usize, integer: bool);
 
     /// Solves; an error with [`Error::NotOptimal`] if there is no optimum.
     fn solve(&mut self) -> Result<LpSolution, Error>;

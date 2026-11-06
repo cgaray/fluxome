@@ -114,6 +114,12 @@ enum Command {
         /// List only lethal deletions.
         #[arg(long)]
         lethal: bool,
+        /// Predict mutants with linear MOMA (closest to the wild type) instead of FBA.
+        #[arg(long, conflicts_with = "room")]
+        moma: bool,
+        /// Predict mutants with ROOM (fewest changed fluxes; a MILP per deletion).
+        #[arg(long)]
+        room: bool,
     },
     /// Quality checks: balances, consistency, energy cycles, blocked
     /// reactions, annotations.
@@ -504,7 +510,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
             out.ranges(&m, &fva.run()?, *fraction)?;
         }
-        Command::Delete { input, ids, reactions, pairs, threshold, lethal } => {
+        Command::Delete { input, ids, reactions, pairs, threshold, lethal, moma, room } => {
             let m = read(input, err)?;
             let mut scan = m.deletions();
             if *reactions {
@@ -517,6 +523,12 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
             if *pairs {
                 scan = scan.pairs();
+            }
+            if *moma {
+                scan = scan.moma();
+            }
+            if *room {
+                scan = scan.room();
             }
             out.deletions(&m, &scan.run()?, !reactions, *threshold, *lethal)?;
         }
