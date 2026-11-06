@@ -15,6 +15,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - The `fluxome` command.
 - Dynamic FBA of batch cultures.
 - Gap-filling (MILP, with alternatives).
+- FASTCC and FASTCORE (context-specific models).
 - Loopless FVA (exact: CycleFreeFlux, then the loop-law MILP where needed).
 - Loop removal (CycleFreeFlux) and exchange summaries.
 - Linear MOMA and ROOM, alone and in deletion scans.
@@ -31,7 +32,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 
 | Area | Methods |
 |---|---|
-| Analyses | geometric FBA, FASTCORE |
+| Analyses | geometric FBA |
 | Expression data | E-Flux2 and SPOT as linear variants |
 | Model files | RAVEN YAML; MAT v7.3 (HDF5) |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |

@@ -15,6 +15,7 @@
 pub mod deletions;
 pub mod dfba;
 pub mod envelope;
+pub mod fastcore;
 pub mod fba;
 pub mod fva;
 pub mod gapfill;

@@ -84,3 +84,25 @@ e_coli_core  maximize BIOMASS_Ecoli_core_w_GAM
 ```
 
 `fluxome eflux MODEL EXPRESSION` takes `--normalize max|p95|VALUE` and `--pfba`. `fluxome gimme` takes `--threshold` and `--fraction`, and `fluxome imat` takes `--low`, `--high` and `--epsilon`. All three accept `--and min|max|sum` and `--or min|max|sum`. In iMAT's table, each called reaction is marked `high` or `low`, and flagged when the fluxes disagree with its call. With `--tsv` the calls are in a `call` column, and with `--json` the lists are under `high_reactions`, `low_reactions`, `active` and `inactive`.
+
+## Context-specific models: FASTCORE
+
+Instead of fitting fluxes, FASTCORE (Vlassis et al. 2014) builds a smaller model for one context, such as a tissue, a condition or a cell line. You give it the *core*: reactions known to be active, often those whose genes are highly expressed. It returns a small set of reactions that contains the core and is *consistent*: every reaction in it can carry flux.
+
+```rust,noplayground
+let consistent = model.fastcc().run()?;                     // first drop blocked reactions
+let mut m = model.clone();
+m.remove_reactions(model.reactions.iter().map(|r| r.id.as_str()).filter(|id| !consistent.iter().any(|c| c == id)).collect::<Vec<_>>())?;
+let kept = m.fastcore(core_ids).run()?;                    // reaction ids of the context model
+```
+
+```console
+$ fluxome fastcc recon.xml --out consistent.xml
+$ fluxome fastcore consistent.xml @core.txt --out tissue.xml
+```
+
+Both use the paper's LPs, a handful of them instead of an FVA's two per reaction, and warm-start each one from the last. fluxome differs from the paper in one respect:
+- **The paper:** a fixed threshold \\(\epsilon = 10^{-4}\\) decides what "carries flux" means. Genome-scale models make trace cofactors at fluxes far below that, so FASTCC can call their reactions blocked. Removing them can leave the biomass reaction unable to carry flux.
+- **fluxome:** each reaction that FASTCC rejects is confirmed with a direct maximization, and a core reaction that can't reach \\(\epsilon\\) only has to carry half of what it can.
+
+The result is that FASTCC agrees with FVA exactly. On iML1515, both find 1,744 reactions that can carry flux, and FASTCC takes 4 s. FASTCORE's models are consistent and, with the biomass reaction in the core, grow.

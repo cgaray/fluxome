@@ -99,3 +99,5 @@ The database's reactions are merged into a copy of the model, with metabolites m
 | `.exchanges(true)` | also offers an exchange reaction for every metabolite of the model, for missing uptakes |
 
 `model.remove_reactions(["ENO", "PGM"])?` removes reactions, which is how the example above was made.
+
+FASTCC ([Gene expression](expression.md#context-specific-models-fastcore)) finds the same unblocked reactions as the `blocked_reactions` check, and `fluxome fastcc MODEL --out FILE` writes the model without the blocked ones.

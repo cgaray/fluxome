@@ -270,6 +270,25 @@ enum Command {
         #[arg(long)]
         exchanges: bool,
     },
+    /// FASTCC: the consistent reactions (those that can carry flux).
+    Fastcc {
+        #[command(flatten)]
+        input: Input,
+        /// Write the consistent part of the model to this file.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// FASTCORE: a small consistent model containing the core reactions.
+    Fastcore {
+        #[command(flatten)]
+        input: Input,
+        /// Core reactions; `@FILE` reads ids from a file, one per line.
+        #[arg(required = true)]
+        core: Vec<String>,
+        /// Write the context-specific model to this file.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
     /// Dynamic FBA of a batch culture: biomass and concentrations over time.
     Dfba {
         #[command(flatten)]
@@ -1293,6 +1312,25 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             };
             out.media(&m, &media, *growth, fewest)?;
         }
+        Command::Fastcc { input, out: path } => {
+            let m = read(input, err)?;
+            let kept = m.fastcc().run()?;
+            subnetwork(out, &m, &kept, path.as_deref(), "consistent")?;
+        }
+        Command::Fastcore { input, core, out: path } => {
+            let m = read(input, err)?;
+            let mut ids = Vec::new();
+            for c in core {
+                match c.strip_prefix('@') {
+                    Some(file) => ids.extend(
+                        std::fs::read_to_string(file)?.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from),
+                    ),
+                    None => ids.extend(c.split(',').map(String::from)),
+                }
+            }
+            let kept = m.fastcore(&ids).run()?;
+            subnetwork(out, &m, &kept, path.as_deref(), "kept")?;
+        }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write(&m, path)?;
@@ -1302,6 +1340,39 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
         }
     }
     out.w.flush()?;
+    Ok(())
+}
+
+/// Prints the reactions a FASTCC/FASTCORE run kept and writes that
+/// subnetwork to `path` if given.
+fn subnetwork(
+    out: &mut Out<impl Write>,
+    m: &Model,
+    kept: &[String],
+    path: Option<&Path>,
+    what: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(path) = path {
+        let mut sub = m.clone();
+        let drop: Vec<&str> = m.reactions.iter().map(|r| r.id.as_str()).filter(|id| !kept.iter().any(|k| k == id)).collect();
+        sub.remove_reactions(drop)?;
+        fluxome::io::write(&sub, path)?;
+    }
+    match out.format {
+        Format::Json => writeln!(out.w, "{}", json!({ what: kept, "reactions": m.num_reactions() }))?,
+        Format::Tsv => {
+            for id in kept {
+                writeln!(out.w, "{id}")?;
+            }
+        }
+        Format::Pretty => {
+            let s = out.style;
+            writeln!(out.w, "{} of {} reactions {what}", s.bold(&kept.len().to_string()), m.num_reactions())?;
+            if let Some(p) = path {
+                writeln!(out.w, "wrote {}", p.display())?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1357,6 +1428,8 @@ fn main() -> ExitCode {
         | Command::Check { input, .. }
         | Command::Gapfill { input, .. }
         | Command::Dfba { input, .. }
+        | Command::Fastcc { input, .. }
+        | Command::Fastcore { input, .. }
         | Command::Sample { input, .. }
         | Command::Eflux { input, .. }
         | Command::Gimme { input, .. }
