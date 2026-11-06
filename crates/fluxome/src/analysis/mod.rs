@@ -22,6 +22,7 @@ pub mod gapfill;
 pub mod loops;
 pub mod medium;
 pub mod moma;
+pub mod optknock;
 pub mod pfba;
 pub mod sampling;
 pub mod summary;

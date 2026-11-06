@@ -14,6 +14,7 @@
 - [Gene expression](guide/expression.md)
 - [Dynamic FBA](guide/dfba.md)
 - [Envelopes and media](guide/envelopes.md)
+- [Strain design](guide/strain-design.md)
 - [Extra constraints](guide/constraints.md)
 - [Model quality](guide/quality.md)
 - [Solvers](guide/solvers.md)

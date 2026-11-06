@@ -892,6 +892,44 @@ impl PyModel {
         Ok(PyDfba { inner: r })
     }
 
+    /// OptKnock: up to `max_knockouts` reaction knockouts that maximize
+    /// `target` when the cell maximizes growth. Returns a dict with
+    /// `knockouts`, `growth`, `production` (the most product at maximal
+    /// growth) and `guaranteed` (the least).
+    #[pyo3(signature = (target, max_knockouts = 1, min_growth = 0.0, candidates = None, *, solver = None))]
+    fn optknock<'py>(
+        &self,
+        py: Python<'py>,
+        target: &Bound<'py, PyAny>,
+        max_knockouts: usize,
+        min_growth: f64,
+        candidates: Option<&Bound<'py, PyAny>>,
+        solver: Option<&str>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let solver = parse_solver(solver)?;
+        let target = ids_arg(target)?.into_iter().next().ok_or_else(|| PyValueError::new_err("no target"))?;
+        let candidates = candidates.map(ids_arg).transpose()?;
+        let m = &self.inner;
+        let d = py
+            .detach(|| {
+                let mut ok = m.optknock(target.as_str()).max_knockouts(max_knockouts).min_growth(min_growth);
+                if let Some(c) = candidates {
+                    ok = ok.candidates(c);
+                }
+                if let Some(s) = solver {
+                    ok = ok.solver(s);
+                }
+                ok.run()
+            })
+            .or_raise()?;
+        let out = PyDict::new(py);
+        out.set_item("knockouts", d.knockouts)?;
+        out.set_item("growth", d.growth)?;
+        out.set_item("production", d.production)?;
+        out.set_item("guaranteed", d.guaranteed)?;
+        Ok(out)
+    }
+
     /// FASTCC: the ids of the reactions that can carry flux.
     #[pyo3(signature = (*, epsilon = 1e-4, solver = None))]
     fn fastcc(&self, py: Python<'_>, epsilon: f64, solver: Option<&str>) -> PyResult<Vec<String>> {

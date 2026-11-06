@@ -110,6 +110,7 @@ Each analysis is a method. The Rust builder settings are keyword arguments, and 
 | `model.fba()` | `model.fba()?` | `Solution` |
 | `model.pfba(fraction=1.0)` | `model.pfba().fraction(..).run()?` | `Solution` |
 | `model.fva(reactions=None, fraction=1.0, loopless=False)` | `model.fva().reactions(..).fraction(..).loopless().run()?` | `FvaResult` |
+| `model.optknock(target, max_knockouts=1, min_growth=0.0)` | `model.optknock(target).max_knockouts(k).run()?` | `dict` |
 | `model.fastcc()`, `model.fastcore(core)` | `model.fastcc().run()?`, `model.fastcore(core).run()?` | `list[str]` of reaction ids |
 | `model.deletions(genes=None, reactions=False, pairs=False, method="fba")` | `model.deletions().only(..).reactions().pairs().moma().run()?` | `DeletionResult` |
 | `model.sample(n, thinning=100, seed=0, fraction=None)` | `model.sample(n).thinning(..).seed(..).fraction(..).run()?` | `Samples` |

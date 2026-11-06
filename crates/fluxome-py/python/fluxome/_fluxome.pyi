@@ -228,6 +228,15 @@ class Model:
         *,
         solver: Optional[_Solver] = None,
     ) -> list[list[str]]: ...
+    def optknock(
+        self,
+        target: _Id,
+        max_knockouts: int = 1,
+        min_growth: float = 0.0,
+        candidates: Optional[_Ids] = None,
+        *,
+        solver: Optional[_Solver] = None,
+    ) -> dict[str, Any]: ...
     def fastcc(self, *, epsilon: float = 1e-4, solver: Optional[_Solver] = None) -> list[str]: ...
     def fastcore(self, core: _Ids, *, epsilon: float = 1e-4, solver: Optional[_Solver] = None) -> list[str]: ...
     def dfba(

@@ -827,3 +827,10 @@ def test_loopless_fva_and_fastcore(model):
         assert {"PGK", "PYK", "BIOMASS_Ecoli_core_w_GAM"} <= set(kept)
         assert len(kept) < len(model.reactions)
     assert len(model.reactions) == 95
+
+
+def test_optknock(model):
+    d = model.optknock("EX_succ_e", max_knockouts=2, min_growth=0.1)
+    assert sorted(d["knockouts"]) == ["CO2t", "PGI"]
+    assert math.isclose(d["production"], 9.6076, abs_tol=1e-3)
+    assert d["guaranteed"] <= d["production"] + 1e-9

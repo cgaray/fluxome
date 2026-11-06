@@ -270,6 +270,22 @@ enum Command {
         #[arg(long)]
         exchanges: bool,
     },
+    /// OptKnock: reaction knockouts that couple a product to growth (a MILP).
+    Optknock {
+        #[command(flatten)]
+        input: Input,
+        /// The product's reaction, e.g. `EX_succ_e`.
+        target: String,
+        /// The most knockouts.
+        #[arg(short = 'k', long, default_value_t = 1)]
+        knockouts: usize,
+        /// The least growth the mutant must keep.
+        #[arg(long, default_value_t = 0.0)]
+        min_growth: f64,
+        /// Reactions that may be knocked out (default: non-essential internal reactions with gene rules).
+        #[arg(long, value_delimiter = ',')]
+        candidates: Vec<String>,
+    },
     /// FASTCC: the consistent reactions (those that can carry flux).
     Fastcc {
         #[command(flatten)]
@@ -1312,6 +1328,40 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             };
             out.media(&m, &media, *growth, fewest)?;
         }
+        Command::Optknock { input, target, knockouts, min_growth, candidates } => {
+            let m = read(input, err)?;
+            let mut ok = m.optknock(target.as_str()).max_knockouts(*knockouts).min_growth(*min_growth);
+            if !candidates.is_empty() {
+                ok = ok.candidates(candidates.iter());
+            }
+            let d = ok.run()?;
+            match out.format {
+                Format::Json => writeln!(
+                    out.w,
+                    "{}",
+                    json!({"knockouts": d.knockouts, "growth": d.growth, "production": d.production, "guaranteed": d.guaranteed})
+                )?,
+                Format::Tsv => {
+                    writeln!(out.w, "# growth\t{}", d.growth)?;
+                    writeln!(out.w, "# production\t{}", d.production)?;
+                    writeln!(out.w, "# guaranteed\t{}", d.guaranteed)?;
+                    for id in &d.knockouts {
+                        writeln!(out.w, "{id}")?;
+                    }
+                }
+                Format::Pretty => {
+                    let s = out.style;
+                    let kos = if d.knockouts.is_empty() { s.dim("none helps") } else { s.bold(&d.knockouts.join(", ")) };
+                    let rows = [
+                        ("knock out", kos),
+                        ("growth", num(d.growth)),
+                        (target.as_str(), format!("{} {}", num(d.production), s.dim("at most, at maximal growth"))),
+                        ("guaranteed", format!("{} {}", num(d.guaranteed), s.dim("at least, at maximal growth"))),
+                    ];
+                    write!(out.w, "{}", fields(s, &rows))?;
+                }
+            }
+        }
         Command::Fastcc { input, out: path } => {
             let m = read(input, err)?;
             let kept = m.fastcc().run()?;
@@ -1429,6 +1479,7 @@ fn main() -> ExitCode {
         | Command::Gapfill { input, .. }
         | Command::Dfba { input, .. }
         | Command::Fastcc { input, .. }
+        | Command::Optknock { input, .. }
         | Command::Fastcore { input, .. }
         | Command::Sample { input, .. }
         | Command::Eflux { input, .. }
