@@ -28,6 +28,10 @@ impl Style {
         self.paint("1;33", s)
     }
 
+    pub fn green(self, s: &str) -> String {
+        self.paint("32", s)
+    }
+
     pub fn cyan(self, s: &str) -> String {
         self.paint("36", s)
     }

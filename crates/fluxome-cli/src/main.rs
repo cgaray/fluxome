@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fluxome::{DeletionResult, Error, Model, Solution, Solver};
+use fluxome::{DeletionResult, Error, Model, QualityReport, Solution, Solver, Verdict};
 use serde_json::{Map, Value, json};
 use style::{Align, Style, Table, fields, num, short};
 
@@ -115,6 +115,21 @@ enum Command {
         #[arg(long)]
         lethal: bool,
     },
+    /// Quality checks: balances, consistency, energy cycles, blocked
+    /// reactions, annotations.
+    Check {
+        #[command(flatten)]
+        input: Input,
+        /// Skip the checks that solve LPs.
+        #[arg(long)]
+        quick: bool,
+        /// List every offending reaction or metabolite, not only the first few.
+        #[arg(long)]
+        all: bool,
+        /// Exit with an error if any check fails.
+        #[arg(long)]
+        strict: bool,
+    },
     /// Write the model as COBRA JSON.
     Convert {
         #[command(flatten)]
@@ -179,6 +194,57 @@ impl<W: Write> Out<W> {
     fn title(&mut self, m: &Model, extra: &str) -> std::io::Result<()> {
         let s = self.style;
         writeln!(self.w, "{}  {}{extra}", s.bold(&m.id), s.dim(&objective_text(m)))
+    }
+
+    fn check(&mut self, m: &Model, report: &QualityReport, all: bool) -> std::io::Result<()> {
+        match self.format {
+            Format::Json => {
+                let findings: Vec<Value> = report
+                    .iter()
+                    .map(|f| {
+                        json!({"id": f.id, "title": f.title, "verdict": f.verdict().to_string(), "score": f.score,
+                               "summary": f.summary, "items": f.items})
+                    })
+                    .collect();
+                writeln!(self.w, "{}", json!({"model": m.id, "score": report.score(), "checks": findings}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "# score\t{}", report.score())?;
+                writeln!(self.w, "check\tverdict\tscore\tsummary\titems")?;
+                for f in report.iter() {
+                    let score = f.score.map_or(String::new(), |x| x.to_string());
+                    writeln!(self.w, "{}\t{}\t{score}\t{}\t{}", f.id, f.verdict(), f.summary, f.items.join("; "))?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                let score = format!("{:.0}%", 100.0 * report.score());
+                writeln!(self.w, "{}  {} {}", s.bold(&m.id), s.dim("score"), s.bold(&score))?;
+                let width = report.iter().map(|f| f.title.chars().count()).max().unwrap_or(0);
+                for f in report.iter() {
+                    let mark = match f.verdict() {
+                        Verdict::Pass => s.green("✓"),
+                        Verdict::Warn => s.yellow("!"),
+                        Verdict::Fail => s.red("✗"),
+                        Verdict::Info => s.dim("·"),
+                    };
+                    let pad = " ".repeat(width - f.title.chars().count());
+                    writeln!(self.w, "  {mark} {}{pad}  {}", f.title, s.dim(&f.summary))?;
+                    if f.verdict() == Verdict::Pass || (f.verdict() == Verdict::Info && !all) {
+                        continue;
+                    }
+                    let shown = if all { f.items.len() } else { f.items.len().min(5) };
+                    for item in &f.items[..shown] {
+                        writeln!(self.w, "      {item}")?;
+                    }
+                    if shown < f.items.len() {
+                        writeln!(self.w, "      {}", s.dim(&format!("… and {} more (--all lists them)", f.items.len() - shown)))?;
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
     fn info(&mut self, m: &Model) -> std::io::Result<()> {
@@ -454,6 +520,15 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
             out.deletions(&m, &scan.run()?, !reactions, *threshold, *lethal)?;
         }
+        Command::Check { input, quick, all, strict } => {
+            let m = read(input, err)?;
+            let report = m.check().flux(!quick).run()?;
+            out.check(&m, &report, *all)?;
+            if *strict && report.iter().any(|f| f.verdict() == Verdict::Fail) {
+                out.w.flush()?;
+                return Err("some checks failed".into());
+            }
+        }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write_json(&m, path)?;
@@ -515,6 +590,7 @@ fn main() -> ExitCode {
         | Command::Pfba { input, .. }
         | Command::Fva { input, .. }
         | Command::Delete { input, .. }
+        | Command::Check { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
     };
     let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };

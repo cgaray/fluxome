@@ -79,25 +79,30 @@ impl Fva<'_> {
         } else if let Some(sol) = &first {
             witnesses.note(&sol.fluxes);
         }
-        let ranges = par_map(&p, &reactions, |p, &j| -> Result<(f64, f64), Error> {
-            let mut extreme = |maximize: bool| {
-                if let Some(bound) = witnesses.known(j, maximize) {
-                    return Ok(bound);
+        // all minimizations, then all maximizations: consecutive solves of
+        // neighboring reactions in the same direction are close, while the
+        // minimum and maximum of one reaction are at opposite ends of the
+        // polytope (4-10x more simplex iterations when alternating)
+        let tasks: Vec<(usize, bool)> =
+            [false, true].into_iter().flat_map(|max| reactions.iter().map(move |&j| (j, max))).collect();
+        let extremes = par_map(&p, &tasks, |p, &(j, maximize)| -> Result<f64, Error> {
+            if let Some(bound) = witnesses.known(j, maximize) {
+                return Ok(bound);
+            }
+            p.set_column_objective(&[(j, 1.0)], maximize);
+            match p.solve() {
+                Ok(sol) => {
+                    witnesses.note(&sol.fluxes);
+                    Ok(sol.objective)
                 }
-                p.set_column_objective(&[(j, 1.0)], maximize);
-                match p.solve() {
-                    Ok(sol) => {
-                        witnesses.note(&sol.fluxes);
-                        Ok(sol.objective)
-                    }
-                    Err(e) if e.is_unbounded() => Ok(if maximize { f64::INFINITY } else { f64::NEG_INFINITY }),
-                    Err(e) => Err(e),
-                }
-            };
-            Ok((extreme(false)?, extreme(true)?))
+                Err(e) if e.is_unbounded() => Ok(if maximize { f64::INFINITY } else { f64::NEG_INFINITY }),
+                Err(e) => Err(e),
+            }
         })
         .into_iter()
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<f64>, _>>()?;
+        let (minima, maxima) = extremes.split_at(reactions.len());
+        let ranges = minima.iter().copied().zip(maxima.iter().copied()).collect();
         Ok(FvaResult { optimum, reactions, ranges, ids: self.model.reaction_ids().clone() })
     }
 }

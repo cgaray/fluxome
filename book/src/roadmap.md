@@ -10,16 +10,11 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - Linear constraints beyond mass balance.
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
 - The `fluxome` command.
+- Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
+- Model quality checks (memote-style): mass and charge balance, stoichiometric consistency, energy-generating cycles, biomass weight and precursors, blocked reactions, dead ends, duplicates, annotation coverage.
 
 ## Next
 
-- **Model quality checks**, in the spirit of [memote](https://memote.readthedocs.io):
-  - mass and charge balance;
-  - blocked and dead-end reactions;
-  - stoichiometric consistency;
-  - energy-generating cycles;
-  - biomass composition (1 g/mmol) and precursor production;
-  - duplicate reactions.
 - **Loop removal** from flux solutions (CycleFreeFlux).
 - **GIMME** for expression data.
 - **SBML:** groups (subsystems), and writing SBML.

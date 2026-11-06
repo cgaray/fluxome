@@ -33,7 +33,9 @@
 
 pub mod analysis;
 mod build;
+pub mod check;
 mod error;
+pub mod formula;
 pub mod gpr;
 mod ids;
 pub mod io;
@@ -45,6 +47,7 @@ pub use analysis::deletions::{Deletion, DeletionResult, Deletions};
 pub use analysis::fva::{Fva, FvaResult};
 pub use analysis::pfba::Pfba;
 pub use build::ReactionMut;
+pub use check::{Check, Finding, QualityReport, Verdict};
 pub use error::Error;
 pub use feasible::IntoBounds;
 pub use ids::{Ids, Key};

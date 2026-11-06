@@ -11,6 +11,7 @@
 - [Parsimony and variability](guide/pfba-fva.md)
 - [Gene and reaction deletions](guide/deletions.md)
 - [Extra constraints](guide/constraints.md)
+- [Model quality](guide/quality.md)
 - [Solvers](guide/solvers.md)
 - [Command line](cli.md)
 
