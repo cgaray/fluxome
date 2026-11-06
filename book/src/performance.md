@@ -7,6 +7,8 @@ fluxome is built to make the analyses that solve thousands of LPs cheap: FVA, de
 | Read COBRA JSON | iML1515 | 25 ms | 1.29 s | 52× |
 | Read MATLAB `.mat` | iML1515 | 45 ms | 0.51 s | 11× |
 | FBA, repeated (Python) | iML1515 | 1.2 ms | 19 ms | 16× |
+| pFBA | iML1515 | 0.27 s | 4.2 s | 16× |
+| pFBA | Recon3D | 5.6 s | 19.3 s | 3.5× |
 | FVA, every reaction | iML1515 | 1.1 s | 54 s | 48× |
 | Single gene deletions | iML1515 | 0.53 s | 18.6 s | 35× |
 | Double gene deletions, all 9,316 pairs | e_coli_core | 0.06 s | 8.9 s | 150× |
