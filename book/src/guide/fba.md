@@ -62,6 +62,21 @@ A `FluxProblem` keeps the optimal basis of each solve, and the next solve starts
 
 Adding rows or columns discards the stored basis, so add them once, before a series of solves. A `FluxProblem` can be cloned: one copy per thread is how fluxome parallelizes FVA and deletion scans.
 
+## What goes in and out
+
+```rust,noplayground
+let summary = model.summary(&sol);
+println!("{summary}");
+```
+
+`summary` lists the solution's exchanges: what it takes up and what it secretes, largest first. For each exchange it gives the reaction, the rate, and the share of all carbon taken up or secreted. The shares are computed from the metabolites' formulas. On the command line, use `fluxome fba MODEL --summary` (or `pfba`).
+
+## Loops
+
+An FBA optimum often runs some internal cycles: reactions going around in a circle, as in `A → B → C → A`. Such a cycle changes nothing outside itself, and thermodynamics forbids it. `model.remove_loops(&sol)?` removes them with CycleFreeFlux (Desouki et al. 2015). This one LP keeps every exchange and objective flux, lets each internal flux only shrink toward zero in its own direction, and minimizes the total internal flux. The result has the same objective and exchanges, and no cycles. In e_coli_core, for example, an optimum can run succinate dehydrogenase (SUCDi) and fumarate reductase (FRD7) against each other at 1000. `remove_loops` brings that flux back to 0.
+
+On the command line, add `--loopless` to `fba` or `pfba`. pFBA solutions rarely contain loops, because a loop adds flux, but that isn't guaranteed.
+
 ## When there is no solution
 
 ```rust,noplayground

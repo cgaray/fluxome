@@ -11,9 +11,11 @@
 pub mod deletions;
 pub mod fba;
 pub mod fva;
+pub mod loops;
 pub mod moma;
 pub mod pfba;
 pub mod sampling;
+pub mod summary;
 
 use rayon::prelude::*;
 

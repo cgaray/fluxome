@@ -12,13 +12,13 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
 - Flux sampling (OptGP), parallel and reproducible.
 - The `fluxome` command.
+- Loop removal (CycleFreeFlux) and exchange summaries.
 - Linear MOMA and ROOM, alone and in deletion scans.
 - Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
 - Model quality checks (memote-style): mass and charge balance, stoichiometric consistency, energy-generating cycles, biomass weight and precursors, blocked reactions, dead ends, duplicates, annotation coverage.
 
 ## Next
 
-- **Loop removal** from flux solutions (CycleFreeFlux).
 - **GIMME** for expression data.
 - **eflux on fluxome:** move eflux-rs's model, SBML, rule and LP code onto fluxome. Its legacy behaviors stay in eflux-rs as options.
 

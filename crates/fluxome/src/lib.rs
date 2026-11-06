@@ -51,6 +51,7 @@ pub use analysis::deletions::{Deletion, DeletionResult, Deletions};
 pub use analysis::fva::{Fva, FvaResult};
 pub use analysis::pfba::Pfba;
 pub use analysis::sampling::{Sampler, Samples};
+pub use analysis::summary::{Exchange, FluxSummary};
 pub use build::ReactionMut;
 pub use check::{Check, Finding, QualityReport, Verdict};
 pub use error::Error;

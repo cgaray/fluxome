@@ -74,6 +74,12 @@ enum Command {
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
         all: bool,
+        /// Show only what the solution takes up and secretes, with carbon shares.
+        #[arg(long, conflicts_with = "all")]
+        summary: bool,
+        /// Remove internal cycles from the fluxes (CycleFreeFlux).
+        #[arg(long)]
+        loopless: bool,
     },
     /// Parsimonious FBA: the optimal fluxes with the least total flux.
     Pfba {
@@ -85,6 +91,12 @@ enum Command {
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
         all: bool,
+        /// Show only what the solution takes up and secretes, with carbon shares.
+        #[arg(long, conflicts_with = "all")]
+        summary: bool,
+        /// Remove internal cycles from the fluxes (CycleFreeFlux).
+        #[arg(long)]
+        loopless: bool,
     },
     /// Flux variability analysis: each reaction's flux range near the optimum.
     Fva {
@@ -337,6 +349,56 @@ impl<W: Write> Out<W> {
         }
     }
 
+    fn summary(&mut self, m: &Model, sol: &Solution) -> std::io::Result<()> {
+        let summary = m.summary(sol);
+        let sides = [("uptake", &summary.uptake), ("secretion", &summary.secretion)];
+        match self.format {
+            Format::Json => {
+                let side = |v: &[fluxome::Exchange]| -> Vec<Value> {
+                    v.iter()
+                        .map(|e| {
+                            json!({"metabolite": e.metabolite, "reaction": e.reaction, "rate": e.rate,
+                                        "carbons": e.carbons, "carbon_share": e.carbon_share})
+                        })
+                        .collect()
+                };
+                writeln!(
+                    self.w,
+                    "{}",
+                    json!({"objective": summary.objective, "uptake": side(&summary.uptake), "secretion": side(&summary.secretion)})
+                )
+            }
+            Format::Tsv => {
+                writeln!(self.w, "# objective\t{}", summary.objective)?;
+                writeln!(self.w, "direction\tmetabolite\treaction\trate\tcarbon_share")?;
+                for (dir, side) in sides {
+                    for e in side {
+                        let share = e.carbon_share.map_or(String::new(), |x| x.to_string());
+                        writeln!(self.w, "{dir}\t{}\t{}\t{}\t{share}", e.metabolite, e.reaction, e.rate)?;
+                    }
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                write!(self.w, "{}", fields(s, &[("objective", s.bold(&num(summary.objective)))]))?;
+                for (dir, side) in sides {
+                    writeln!(self.w)?;
+                    let mut t =
+                        Table::new(&[(dir, Align::Left), ("rate", Align::Right), ("C", Align::Right), ("reaction", Align::Left)]);
+                    for e in side {
+                        let share = e.carbon_share.filter(|x| *x > 0.0).map_or(String::new(), |x| format!("{:.1}%", 100.0 * x));
+                        t.row(vec![e.metabolite.clone(), num(e.rate), share, s.dim(&e.reaction)]);
+                    }
+                    write!(self.w, "{}", t.render(s))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn fluxes(&mut self, m: &Model, sol: &Solution, all: bool, total: Option<f64>) -> std::io::Result<()> {
         match self.format {
             Format::Json => {
@@ -565,15 +627,21 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
     fluxome::solver::set_default_solver(cli.solver)?;
     match &cli.command {
         Command::Info { input } => out.info(&read(input, err)?)?,
-        Command::Fba { input, all } => {
+        Command::Fba { input, all, summary, loopless } => {
             let m = read(input, err)?;
-            let sol = m.fba()?;
-            out.fluxes(&m, &sol, *all, None)?;
+            let mut sol = m.fba()?;
+            if *loopless {
+                sol = m.remove_loops(&sol)?;
+            }
+            if *summary { out.summary(&m, &sol)? } else { out.fluxes(&m, &sol, *all, None)? }
         }
-        Command::Pfba { input, fraction, all } => {
+        Command::Pfba { input, fraction, all, summary, loopless } => {
             let m = read(input, err)?;
-            let sol = m.pfba().fraction(*fraction).run()?;
-            out.fluxes(&m, &sol, *all, Some(sol.total_flux()))?;
+            let mut sol = m.pfba().fraction(*fraction).run()?;
+            if *loopless {
+                sol = m.remove_loops(&sol)?;
+            }
+            if *summary { out.summary(&m, &sol)? } else { out.fluxes(&m, &sol, *all, Some(sol.total_flux()))? }
         }
         Command::Fva { input, reactions, fraction } => {
             let m = read(input, err)?;
