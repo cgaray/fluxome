@@ -164,7 +164,22 @@ fn loopless_extremes(
                 Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok(None),
                 Err(e) => return Err(e),
             };
-            Ok(((clean.fluxes[j] - z).abs() <= 1e-7 * z.abs().max(1.0)).then_some(z))
+            let at = |v: &[f64]| (v[j] - z).abs() <= 1e-7 * z.abs().max(1.0);
+            if at(&clean.fluxes) {
+                return Ok(Some(z));
+            }
+            // removing every cycle moved j, but a loopless solution may still
+            // reach z: hold j there, remove the other cycles, and check that
+            // what is left has no cycle through j either
+            let held = match cycle_free(cff, model, &sol.fluxes, Some(j)) {
+                Ok(h) => h,
+                Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            Ok(match cycle_free(cff, model, &held.fluxes, None) {
+                Ok(again) if at(&again.fluxes) => Some(z),
+                _ => None,
+            })
         },
     )
     .into_iter()

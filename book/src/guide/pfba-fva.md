@@ -94,6 +94,8 @@ Plain FVA ranges include fluxes that only internal cycles reach. In e_coli_core,
 let ranges = model.fva().fraction(0.9).loopless().run()?;   // fluxome fva MODEL --loopless
 ```
 
-Each extreme of the plain LP is first checked with [CycleFreeFlux](fba.md#loops). If removing the cycles keeps the extreme, a loopless distribution reaches it, which is the usual case. The few extremes that cycles reach are re-solved as a MILP with the loop law (Schellenberger et al. 2011). Each internal reaction then gets a direction switch and an energy from metabolite potentials, which no cycle can satisfy. The result is exact.
+Each extreme of the plain LP is first checked with [CycleFreeFlux](fba.md#loops), both as it is and with the reaction held at its extreme. If removing the cycles keeps the extreme, a loopless distribution reaches it, which is the usual case. The few extremes that cycles reach are re-solved as a MILP with the loop law (Schellenberger et al. 2011). Each internal reaction then gets a direction switch and an energy from metabolite potentials, which no cycle can satisfy. The result is exact.
 
 cobrapy's `loopless=True` uses a heuristic for those few extremes and can underestimate them. In e_coli_core at 90% of the optimum, cobrapy gives FRD7 a maximum of 0. FRD7 actually reaches 0.513 without any cycle, which you can confirm by blocking SUCDi and maximizing FRD7.
+
+The cost depends on how many extremes only cycles reach. For iML1515, that is 72 extremes, and the whole run takes 16 s. Models whose internal reactions are bounded at ±999999, such as iJN746, have hundreds of extremes that only cycles reach. Each of them needs a MILP of a few seconds to minutes, so exact loopless FVA there takes many minutes. Restricting it to the reactions of interest (`.reactions([..])`) keeps it fast.
