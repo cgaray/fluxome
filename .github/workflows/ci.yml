@@ -119,7 +119,7 @@ jobs:
           $fluxome convert "$data/e_coli_core.xml" "$RUNNER_TEMP/e_coli_core.json"
           $fluxome fba "$RUNNER_TEMP/e_coli_core.json" | head -1
           # an unknown id fails with a suggestion
-          ! $fluxome fva "$data/e_coli_core.json" pgk 2> err.txt
+          if $fluxome fva "$data/e_coli_core.json" pgk 2> err.txt; then exit 1; fi
           grep -q 'did you mean "PGK"' err.txt
 
   # The HiGHS backend builds HiGHS from source (cmake, C++) and must agree
