@@ -6,6 +6,7 @@
 //! nothing, so `cargo test --workspace` needs neither Python nor PyO3.
 #![cfg(feature = "python")]
 
+mod expression;
 mod model;
 mod results;
 
@@ -16,8 +17,12 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyFileNotFoundError, PyKeyError, PyOSError, PyUserWarning, PyValueError};
 use pyo3::prelude::*;
 
+use crate::expression::{PyExpression, PyGimme, PyImat};
 use crate::model::{PyGene, PyMetabolite, PyModel, PyReaction, PyView};
-use crate::results::{PyDeletion, PyDeletions, PyExchange, PyFinding, PyFva, PyReport, PySamples, PySolution, PySummary};
+use crate::results::{
+    PyDeletion, PyDeletions, PyDfba, PyEnvelope, PyEnvelopePoint, PyExchange, PyFinding, PyFva, PyMedium, PyPhasePlane,
+    PyPhasePoint, PyReport, PySamples, PySolution, PySummary,
+};
 
 create_exception!(fluxome, SolverError, PyException, "The solver couldn't give an optimum.");
 create_exception!(
@@ -67,9 +72,9 @@ pub(crate) fn parse_solver(name: Option<&str>) -> PyResult<Option<Solver>> {
     }
 }
 
-/// Reads a model by file extension: `.json` (COBRA JSON), or `.xml` /
-/// `.sbml` (SBML). Problems found in an SBML file are issued as
-/// `UserWarning`s.
+/// Reads a model by file extension: `.json` (COBRA JSON), `.xml` /
+/// `.sbml` (SBML) or `.mat` (COBRA Toolbox). Problems found in an SBML or
+/// MAT file are issued as `UserWarning`s.
 #[pyfunction]
 fn read(py: Python<'_>, path: PathBuf) -> PyResult<PyModel> {
     let (model, warnings) = py.detach(|| fluxome::io::read_with_warnings(&path)).or_raise()?;
@@ -124,5 +129,14 @@ fn _fluxome(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyFinding>()?;
     m.add_class::<PySummary>()?;
     m.add_class::<PyExchange>()?;
+    m.add_class::<PyExpression>()?;
+    m.add_class::<PyGimme>()?;
+    m.add_class::<PyImat>()?;
+    m.add_class::<PyEnvelope>()?;
+    m.add_class::<PyEnvelopePoint>()?;
+    m.add_class::<PyPhasePlane>()?;
+    m.add_class::<PyPhasePoint>()?;
+    m.add_class::<PyMedium>()?;
+    m.add_class::<PyDfba>()?;
     Ok(())
 }

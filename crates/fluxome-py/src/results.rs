@@ -3,7 +3,7 @@
 
 use fluxome::{Ids, Model, Solution};
 use numpy::{PyArray1, PyArrayMethods};
-use pyo3::exceptions::{PyKeyError, PyTypeError};
+use pyo3::exceptions::{PyIndexError, PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
@@ -100,7 +100,7 @@ impl PySolution {
         self.inner.iterations
     }
 
-    fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<f64> {
+    pub(crate) fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<f64> {
         Ok(self.inner.fluxes[reaction_index(self.inner.reaction_ids(), key)?])
     }
 
@@ -635,5 +635,431 @@ impl PySummary {
             self.inner.uptake.len(),
             self.inner.secretion.len()
         )
+    }
+}
+
+fn nan(x: Option<f64>) -> f64 {
+    x.unwrap_or(f64::NAN)
+}
+
+/// `k`, or `k + n` for negative `k`, if in range.
+fn position(k: isize, n: usize, what: &str) -> PyResult<usize> {
+    let n = n as isize;
+    let j = if k < 0 { k + n } else { k };
+    if !(0..n).contains(&j) {
+        return Err(PyIndexError::new_err(format!("{what} {k} out of range ({n} {what}s)")));
+    }
+    Ok(j as usize)
+}
+
+/// One grid point of a production envelope: the fixed `x` fluxes (one per
+/// axis), the target's `min` and `max` (`None` if infeasible), and its
+/// carbon yields.
+#[pyclass(name = "EnvelopePoint", module = "fluxome", frozen)]
+pub struct PyEnvelopePoint {
+    inner: fluxome::EnvelopePoint,
+}
+
+#[pymethods]
+impl PyEnvelopePoint {
+    /// The x fluxes, one per axis.
+    #[getter]
+    fn x<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.inner.x)
+    }
+
+    #[getter]
+    fn min(&self) -> Option<f64> {
+        self.inner.min
+    }
+
+    #[getter]
+    fn max(&self) -> Option<f64> {
+        self.inner.max
+    }
+
+    /// Carbon atoms in the target per carbon atom taken up, at the
+    /// minimum; `None` without carbon sources or formulas.
+    #[getter]
+    fn carbon_yield_min(&self) -> Option<f64> {
+        self.inner.carbon_yield_min
+    }
+
+    #[getter]
+    fn carbon_yield_max(&self) -> Option<f64> {
+        self.inner.carbon_yield_max
+    }
+
+    fn __repr__(&self) -> String {
+        let f = |v: Option<f64>| v.map_or("None".into(), |v| format!("{v:.6}"));
+        format!("<EnvelopePoint x={:?} min={} max={}>", self.inner.x, f(self.inner.min), f(self.inner.max))
+    }
+}
+
+/// A production envelope: one `EnvelopePoint` per grid point, in grid
+/// order (`for p in env`, `env[0]`), and `to_pandas()` for a table.
+#[pyclass(name = "EnvelopeResult", module = "fluxome", frozen)]
+pub struct PyEnvelope {
+    pub(crate) inner: fluxome::EnvelopeResult,
+}
+
+impl PyEnvelope {
+    fn point(&self, k: usize) -> PyEnvelopePoint {
+        PyEnvelopePoint { inner: self.inner.points[k].clone() }
+    }
+}
+
+#[pymethods]
+impl PyEnvelope {
+    /// The target reaction's id.
+    #[getter]
+    fn target(&self) -> &str {
+        self.inner.target_id()
+    }
+
+    /// The x axis reactions' ids.
+    #[getter]
+    fn x(&self) -> Vec<&str> {
+        self.inner.x_ids()
+    }
+
+    /// The uptakes the carbon yields count.
+    #[getter]
+    fn carbon_sources(&self) -> Vec<&str> {
+        self.inner.carbon_source_ids()
+    }
+
+    /// The distinct values of one x axis, in increasing order.
+    fn axis(&self, reaction: &str) -> PyResult<Vec<f64>> {
+        Ok(self.inner.axis(reaction).or_raise()?.to_vec())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __getitem__(&self, k: isize) -> PyResult<PyEnvelopePoint> {
+        Ok(self.point(position(k, self.inner.len(), "point")?))
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let all: Vec<PyEnvelopePoint> = (0..self.inner.len()).map(|k| self.point(k)).collect();
+        Ok(PyList::new(py, all)?.try_iter()?.into_any())
+    }
+
+    /// A pandas `DataFrame`, one row per grid point: a column per x axis
+    /// (named by reaction id), then `min`, `max`, `carbon_yield_min` and
+    /// `carbon_yield_max` (NaN where undefined).
+    fn to_pandas<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let pd = py.import("pandas")?;
+        let p = &self.inner.points;
+        let columns = PyDict::new(py);
+        for (k, id) in self.inner.x_ids().into_iter().enumerate() {
+            columns.set_item(id, p.iter().map(|q| q.x[k]).collect::<Vec<_>>())?;
+        }
+        columns.set_item("min", p.iter().map(|q| nan(q.min)).collect::<Vec<_>>())?;
+        columns.set_item("max", p.iter().map(|q| nan(q.max)).collect::<Vec<_>>())?;
+        columns.set_item("carbon_yield_min", p.iter().map(|q| nan(q.carbon_yield_min)).collect::<Vec<_>>())?;
+        columns.set_item("carbon_yield_max", p.iter().map(|q| nan(q.carbon_yield_max)).collect::<Vec<_>>())?;
+        pd.call_method1("DataFrame", (columns,))
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<EnvelopeResult of {} against {}: {} points>",
+            self.inner.target_id(),
+            self.inner.x_ids().join(", "),
+            self.inner.len()
+        )
+    }
+}
+
+/// One grid point of a phase plane: the axis fluxes `x`, the `objective`
+/// (`None` if infeasible), the `slopes` of the optimum along each axis,
+/// and the `shadow_prices` (`{metabolite id: price}`, empty if
+/// infeasible).
+#[pyclass(name = "PhasePoint", module = "fluxome", frozen)]
+pub struct PyPhasePoint {
+    inner: fluxome::PhasePoint,
+    metabolites: Ids,
+}
+
+#[pymethods]
+impl PyPhasePoint {
+    #[getter]
+    fn x(&self) -> (f64, f64) {
+        (self.inner.x[0], self.inner.x[1])
+    }
+
+    #[getter]
+    fn objective(&self) -> Option<f64> {
+        self.inner.objective
+    }
+
+    /// The change of the optimum per unit flux along each axis (NaN if
+    /// infeasible).
+    #[getter]
+    fn slopes(&self) -> (f64, f64) {
+        (self.inner.slopes[0], self.inner.slopes[1])
+    }
+
+    #[getter]
+    fn shadow_prices<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        dict_of(py, &self.metabolites, &self.inner.shadow_prices)
+    }
+
+    fn __repr__(&self) -> String {
+        let z = self.inner.objective.map_or("None".into(), |v| format!("{v:.6}"));
+        format!("<PhasePoint x=({}, {}) objective={z}>", self.inner.x[0], self.inner.x[1])
+    }
+}
+
+/// A phenotype phase plane: `points²` `PhasePoint`s, the second axis
+/// varying fastest. `to_numpy()` is the objective as a 2-D grid (rows:
+/// the first axis), `to_pandas()` a long table.
+#[pyclass(name = "PhasePlaneResult", module = "fluxome", frozen)]
+pub struct PyPhasePlane {
+    pub(crate) inner: fluxome::PhasePlaneResult,
+    pub(crate) metabolites: Ids,
+}
+
+impl PyPhasePlane {
+    fn point(&self, k: usize) -> PyPhasePoint {
+        PyPhasePoint { inner: self.inner.points[k].clone(), metabolites: self.metabolites.clone() }
+    }
+}
+
+#[pymethods]
+impl PyPhasePlane {
+    /// The two axis reactions' ids.
+    #[getter]
+    fn x(&self) -> (&str, &str) {
+        let [a, b] = self.inner.x_ids();
+        (a, b)
+    }
+
+    /// The values of axis 0 or 1.
+    fn axis(&self, k: usize) -> PyResult<Vec<f64>> {
+        if k > 1 {
+            return Err(PyIndexError::new_err("a phase plane has axes 0 and 1"));
+        }
+        Ok(self.inner.axis(k).to_vec())
+    }
+
+    /// The point at the `i`-th value of the first axis and the `j`-th of
+    /// the second.
+    fn at(&self, i: usize, j: usize) -> PyResult<PyPhasePoint> {
+        let (n, m) = (self.inner.axis(0).len(), self.inner.axis(1).len());
+        if i >= n || j >= m {
+            return Err(PyIndexError::new_err(format!("({i}, {j}) is outside the {n} x {m} grid")));
+        }
+        Ok(self.point(i * m + j))
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __getitem__(&self, k: isize) -> PyResult<PyPhasePoint> {
+        Ok(self.point(position(k, self.inner.len(), "point")?))
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let all: Vec<PyPhasePoint> = (0..self.inner.len()).map(|k| self.point(k)).collect();
+        Ok(PyList::new(py, all)?.try_iter()?.into_any())
+    }
+
+    /// The objective as a 2-D numpy array, `[i, j]` at the `i`-th value of
+    /// the first axis and the `j`-th of the second; NaN where infeasible.
+    fn to_numpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        py.import("numpy")?;
+        let z: Vec<f64> = self.inner.iter().map(|p| nan(p.objective)).collect();
+        let shape = [self.inner.axis(0).len(), self.inner.axis(1).len()];
+        Ok(PyArray1::from_vec(py, z).reshape(shape)?.into_any())
+    }
+
+    #[pyo3(signature = (dtype = None, copy = None))]
+    fn __array__<'py>(
+        &self,
+        py: Python<'py>,
+        dtype: Option<&Bound<'py, PyAny>>,
+        copy: Option<bool>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let _ = copy;
+        let a = self.to_numpy(py)?;
+        match dtype {
+            Some(t) if !t.is_none() => a.call_method1("astype", (t,)),
+            _ => Ok(a),
+        }
+    }
+
+    /// A pandas `DataFrame`, one row per point: the two axis fluxes (named
+    /// by reaction id), `objective` (NaN if infeasible), `slope_x` and
+    /// `slope_y`.
+    fn to_pandas<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let pd = py.import("pandas")?;
+        let p = &self.inner.points;
+        let [a, b] = self.inner.x_ids();
+        let columns = PyDict::new(py);
+        columns.set_item(a, p.iter().map(|q| q.x[0]).collect::<Vec<_>>())?;
+        columns.set_item(b, p.iter().map(|q| q.x[1]).collect::<Vec<_>>())?;
+        columns.set_item("objective", p.iter().map(|q| nan(q.objective)).collect::<Vec<_>>())?;
+        columns.set_item("slope_x", p.iter().map(|q| q.slopes[0]).collect::<Vec<_>>())?;
+        columns.set_item("slope_y", p.iter().map(|q| q.slopes[1]).collect::<Vec<_>>())?;
+        pd.call_method1("DataFrame", (columns,))
+    }
+
+    fn __repr__(&self) -> String {
+        let [a, b] = self.inner.x_ids();
+        format!("<PhasePlaneResult of {a} and {b}: {} points>", self.inner.len())
+    }
+}
+
+/// A growth medium: a mapping from exchange id to import flux (positive),
+/// in model order. `medium["EX_glc__D_e"]`; an exchange outside the
+/// medium gives 0, an unknown id raises `KeyError`. `total` is the sum.
+#[pyclass(name = "Medium", module = "fluxome", frozen)]
+pub struct PyMedium {
+    pub(crate) inner: fluxome::Medium,
+}
+
+#[pymethods]
+impl PyMedium {
+    /// The total import flux.
+    #[getter]
+    fn total(&self) -> f64 {
+        self.inner.total()
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __getitem__(&self, reaction: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let id: String = match reaction.cast::<PyString>() {
+            Ok(s) => s.to_cow()?.into_owned(),
+            Err(_) => reaction.getattr("id")?.extract()?,
+        };
+        self.inner.uptake(id.as_str()).or_raise()
+    }
+
+    #[pyo3(signature = (id, default = None))]
+    fn get(&self, py: Python<'_>, id: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+        match self.inner.iter().find(|(r, _)| *r == id) {
+            Some((_, v)) => Ok(v.into_pyobject(py)?.into_any().unbind()),
+            None => Ok(default.unwrap_or_else(|| py.None())),
+        }
+    }
+
+    fn __contains__(&self, id: &str) -> bool {
+        self.inner.contains(id)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(PyList::new(py, self.inner.ids())?.try_iter()?.into_any())
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        self.inner.ids()
+    }
+
+    fn values(&self) -> Vec<f64> {
+        self.inner.iter().map(|(_, v)| v).collect()
+    }
+
+    fn items(&self) -> Vec<(&str, f64)> {
+        self.inner.iter().collect()
+    }
+
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        for (id, v) in self.inner.iter() {
+            d.set_item(id, v)?;
+        }
+        Ok(d)
+    }
+
+    /// The medium as a pandas `Series` of import fluxes, indexed by
+    /// exchange id (as cobrapy's `minimal_medium`).
+    fn to_pandas<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let pd = py.import("pandas")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("index", self.keys())?;
+        kwargs.set_item("name", "uptake")?;
+        kwargs.set_item("dtype", "float64")?;
+        pd.call_method("Series", (self.values(),), Some(&kwargs))
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<Medium of {} components, total uptake {:.6}>", self.inner.len(), self.inner.total())
+    }
+}
+
+/// A dynamic FBA trajectory: `times`, `biomass` (gDW/L), `growth` (1/h
+/// during the step from each time; NaN at the end), and `concentrations`,
+/// `{exchange id: [mmol/L, ...]}`. `to_pandas()` gives one row per time.
+#[pyclass(name = "DfbaResult", module = "fluxome", frozen)]
+pub struct PyDfba {
+    pub(crate) inner: fluxome::analysis::dfba::DfbaRun,
+}
+
+#[pymethods]
+impl PyDfba {
+    /// The tracked exchange reactions.
+    #[getter]
+    fn exchanges(&self) -> Vec<&str> {
+        self.inner.exchanges.iter().map(String::as_str).collect()
+    }
+
+    /// Hours since the start.
+    #[getter]
+    fn times(&self) -> Vec<f64> {
+        self.inner.points.iter().map(|p| p.time).collect()
+    }
+
+    #[getter]
+    fn biomass(&self) -> Vec<f64> {
+        self.inner.points.iter().map(|p| p.biomass).collect()
+    }
+
+    #[getter]
+    fn growth(&self) -> Vec<f64> {
+        self.inner.points.iter().map(|p| p.growth).collect()
+    }
+
+    /// `{exchange id: concentration at each time}`.
+    #[getter]
+    fn concentrations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        for (k, id) in self.inner.exchanges.iter().enumerate() {
+            d.set_item(id, self.inner.points.iter().map(|p| p.concentrations[k]).collect::<Vec<_>>())?;
+        }
+        Ok(d)
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.points.len()
+    }
+
+    /// A pandas `DataFrame` indexed by `time`, with columns `biomass`,
+    /// `growth` and one per tracked exchange.
+    fn to_pandas<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let pd = py.import("pandas")?;
+        let columns = PyDict::new(py);
+        columns.set_item("biomass", self.biomass())?;
+        columns.set_item("growth", self.growth())?;
+        for (id, c) in self.concentrations(py)?.iter() {
+            columns.set_item(id, c)?;
+        }
+        let index_kwargs = PyDict::new(py);
+        index_kwargs.set_item("name", "time")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("index", pd.call_method("Index", (self.times(),), Some(&index_kwargs))?)?;
+        pd.call_method("DataFrame", (columns,), Some(&kwargs))
+    }
+
+    fn __repr__(&self) -> String {
+        let last = self.inner.last();
+        format!("<DfbaResult: {} points to {:.3} h, biomass {:.6} gDW/L>", self.inner.points.len(), last.time, last.biomass)
     }
 }

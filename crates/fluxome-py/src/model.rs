@@ -12,7 +12,10 @@ use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 
-use crate::results::{PyDeletions, PyFva, PyReport, PySamples, PySolution, PySummary};
+use crate::expression::{PyGimme, PyImat, combine, expression_arg, normalize_arg};
+use crate::results::{
+    PyDeletions, PyDfba, PyEnvelope, PyFva, PyMedium, PyPhasePlane, PyReport, PySamples, PySolution, PySummary,
+};
 use crate::{OrRaise, parse_solver};
 
 /// A metabolic model: metabolites, reactions with flux bounds, genes and
@@ -20,7 +23,8 @@ use crate::{OrRaise, parse_solver};
 ///
 /// Read one with `fluxome.read(path)`, or build one with
 /// `Model("toy")` and `add_reaction`. Analyses are methods: `fba`, `pfba`,
-/// `fva`, `deletions`, `sample`, `moma`, `room`, `check`.
+/// `fva`, `deletions`, `sample`, `moma`, `room`, `check`, `eflux`, `gimme`,
+/// `imat`, `envelope`, `phase_plane`, `minimal_medium`, `gapfill`, `dfba`.
 ///
 /// `with model:` undoes every change made to the model inside the block.
 #[pyclass(name = "Model", module = "fluxome")]
@@ -268,8 +272,8 @@ impl PyModel {
         Ok(PyReaction { model: slf.clone().unbind(), id: id.to_string(), index })
     }
 
-    /// Writes the model by file extension: `.json` or `.xml` / `.sbml`
-    /// (SBML Level 3 with fbc).
+    /// Writes the model by file extension: `.json`, `.xml` / `.sbml` (SBML
+    /// Level 3 with fbc) or `.mat` (COBRA Toolbox).
     fn write(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
         let m = &self.inner;
         py.detach(|| fluxome::write(m, &path)).or_raise()
@@ -584,6 +588,313 @@ impl PyModel {
             })
             .or_raise()?;
         Ok(PySolution::new(sol, m))
+    }
+
+    // ---- gene expression ----
+
+    /// E-Flux: scales each reaction's bounds by its expression relative to
+    /// `normalize` (`"max"`, a percentile like `"p95"`, or a number), then
+    /// optimizes the objective. `pfba=True` returns the optimum with the
+    /// least total flux. `expression` is an `Expression`, a dict or a
+    /// pandas `Series`; `and_` and `or_` combine genes in rules (`"min"`,
+    /// `"max"` or `"sum"`).
+    #[pyo3(signature = (expression, normalize = None, pfba = false, and_ = "min", or_ = "sum", *, solver = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn eflux(
+        &self,
+        py: Python<'_>,
+        expression: &Bound<'_, PyAny>,
+        normalize: Option<&Bound<'_, PyAny>>,
+        pfba: bool,
+        and_: &str,
+        or_: &str,
+        solver: Option<&str>,
+    ) -> PyResult<PySolution> {
+        let solver = parse_solver(solver)?;
+        let expr = expression_arg(expression)?;
+        let normalize = normalize.map(normalize_arg).transpose()?.unwrap_or(fluxome::Normalize::Max);
+        let (and, or) = (combine(and_, "and_")?, combine(or_, "or_")?);
+        let m = &self.inner;
+        let sol = py
+            .detach(|| {
+                let mut e = m.eflux(&expr).normalize(normalize).pfba(pfba).rules(and, or);
+                if let Some(s) = solver {
+                    e = e.solver(s);
+                }
+                e.run()
+            })
+            .or_raise()?;
+        Ok(PySolution::new(sol, m))
+    }
+
+    /// GIMME: minimizes the flux through reactions expressed below
+    /// `threshold` (default: the median reaction value), weighted by how
+    /// far below, keeping the objective within `fraction` of its optimum.
+    #[pyo3(signature = (expression, threshold = None, fraction = 0.9, and_ = "min", or_ = "sum", *, solver = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn gimme(
+        &self,
+        py: Python<'_>,
+        expression: &Bound<'_, PyAny>,
+        threshold: Option<f64>,
+        fraction: f64,
+        and_: &str,
+        or_: &str,
+        solver: Option<&str>,
+    ) -> PyResult<PyGimme> {
+        let solver = parse_solver(solver)?;
+        let expr = expression_arg(expression)?;
+        let (and, or) = (combine(and_, "and_")?, combine(or_, "or_")?);
+        let m = &self.inner;
+        let r = py
+            .detach(|| {
+                let mut g = m.gimme(&expr).fraction(fraction).rules(and, or);
+                if let Some(t) = threshold {
+                    g = g.threshold(t);
+                }
+                if let Some(s) = solver {
+                    g = g.solver(s);
+                }
+                g.run()
+            })
+            .or_raise()?;
+        let solution = Py::new(py, PySolution::new(r.solution.clone(), m))?;
+        Ok(PyGimme { solution, inner: r })
+    }
+
+    /// iMAT: the fluxes in which the most reactions expressed at least
+    /// `high` carry flux (at least `epsilon`) and the most expressed at
+    /// most `low` carry none (defaults: the 75th and 25th percentiles of
+    /// the reaction values). A MILP; the model's objective isn't optimized.
+    #[pyo3(signature = (expression, low = None, high = None, epsilon = 1.0, and_ = "min", or_ = "sum", *, solver = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn imat(
+        &self,
+        py: Python<'_>,
+        expression: &Bound<'_, PyAny>,
+        low: Option<f64>,
+        high: Option<f64>,
+        epsilon: f64,
+        and_: &str,
+        or_: &str,
+        solver: Option<&str>,
+    ) -> PyResult<PyImat> {
+        let solver = parse_solver(solver)?;
+        let expr = expression_arg(expression)?;
+        let (and, or) = (combine(and_, "and_")?, combine(or_, "or_")?);
+        let m = &self.inner;
+        let r = py
+            .detach(|| {
+                let mut i = m.imat(&expr).epsilon(epsilon).rules(and, or);
+                if let Some(l) = low {
+                    i = i.low(l);
+                }
+                if let Some(h) = high {
+                    i = i.high(h);
+                }
+                if let Some(s) = solver {
+                    i = i.solver(s);
+                }
+                i.run()
+            })
+            .or_raise()?;
+        let solution = Py::new(py, PySolution::new(r.solution.clone(), m))?;
+        Ok(PyImat { solution, inner: r })
+    }
+
+    // ---- envelopes, media, gap-filling, dynamic FBA ----
+
+    /// The production envelope of `target`: its minimum and maximum flux
+    /// over a grid of `points` values per x axis. `x` is the objective
+    /// (usually growth) unless given; several x reactions give a grid of
+    /// all combinations, the last varying fastest. Carbon yields count
+    /// `carbon_sources` (default: the carbon uptakes of an optimum).
+    #[pyo3(signature = (target, x = None, points = 20, carbon_sources = None, *, solver = None))]
+    fn envelope(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        x: Option<&Bound<'_, PyAny>>,
+        points: usize,
+        carbon_sources: Option<&Bound<'_, PyAny>>,
+        solver: Option<&str>,
+    ) -> PyResult<PyEnvelope> {
+        let solver = parse_solver(solver)?;
+        let target = single_id(target).ok_or_else(|| PyTypeError::new_err("the target is a reaction id or Reaction"))?;
+        let x = x.map(ids_arg).transpose()?;
+        let carbon_sources = carbon_sources.map(ids_arg).transpose()?;
+        let m = &self.inner;
+        let r = py
+            .detach(|| {
+                let mut e = m.envelope(target.as_str()).points(points);
+                if let Some(x) = x {
+                    e = e.x(x);
+                }
+                if let Some(c) = carbon_sources {
+                    e = e.carbon_sources(c);
+                }
+                if let Some(s) = solver {
+                    e = e.solver(s);
+                }
+                e.run()
+            })
+            .or_raise()?;
+        Ok(PyEnvelope { inner: r })
+    }
+
+    /// The phenotype phase plane of two reactions (usually two uptakes):
+    /// the objective's optimum over a `points` x `points` grid of their
+    /// fluxes, with the shadow prices at each point.
+    #[pyo3(signature = (x, y, points = 20, *, solver = None))]
+    fn phase_plane(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        points: usize,
+        solver: Option<&str>,
+    ) -> PyResult<PyPhasePlane> {
+        let solver = parse_solver(solver)?;
+        let id = |a: &Bound<'_, PyAny>| single_id(a).ok_or_else(|| PyTypeError::new_err("axes are reaction ids or Reactions"));
+        let (x, y) = (id(x)?, id(y)?);
+        let m = &self.inner;
+        let r = py
+            .detach(|| {
+                let mut p = m.phase_plane(x.as_str(), y.as_str()).points(points);
+                if let Some(s) = solver {
+                    p = p.solver(s);
+                }
+                p.run()
+            })
+            .or_raise()?;
+        Ok(PyPhasePlane { inner: r, metabolites: m.metabolite_ids().clone() })
+    }
+
+    /// The least medium that allows `growth`: the least total uptake (an
+    /// LP), or with `minimize_components=True` the fewest uptakes (a
+    /// MILP). `alternatives=k` returns a list of up to `k` media with the
+    /// fewest uptakes instead (and implies `minimize_components`).
+    #[pyo3(signature = (growth = 0.1, minimize_components = false, alternatives = None, *, solver = None))]
+    fn minimal_medium(
+        &self,
+        py: Python<'_>,
+        growth: f64,
+        minimize_components: bool,
+        alternatives: Option<usize>,
+        solver: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        let solver = parse_solver(solver)?;
+        let m = &self.inner;
+        let search = || {
+            let mut s = m.minimal_medium().growth(growth);
+            if minimize_components {
+                s = s.minimize_components();
+            }
+            if let Some(solver) = solver {
+                s = s.solver(solver);
+            }
+            s
+        };
+        match alternatives {
+            None => {
+                let medium = py.detach(|| search().run()).or_raise()?;
+                Ok(Py::new(py, PyMedium { inner: medium })?.into_any())
+            }
+            Some(k) => {
+                let media = py.detach(|| search().alternatives(k)).or_raise()?;
+                let media: Vec<PyMedium> = media.into_iter().map(|inner| PyMedium { inner }).collect();
+                Ok(media.into_pyobject(py)?.into_any().unbind())
+            }
+        }
+    }
+
+    /// The fewest reactions of `universal` (a `Model`) to add so that the
+    /// objective reaches `growth` (default: 1% of its optimum with the
+    /// whole database added). Returns up to `alternatives` solutions, each
+    /// a list of reaction ids. `exchanges=True` also offers an exchange
+    /// for every metabolite.
+    #[pyo3(signature = (universal, growth = None, alternatives = 1, exchanges = false, *, solver = None))]
+    fn gapfill(
+        &self,
+        py: Python<'_>,
+        universal: PyRef<'_, PyModel>,
+        growth: Option<f64>,
+        alternatives: usize,
+        exchanges: bool,
+        solver: Option<&str>,
+    ) -> PyResult<Vec<Vec<String>>> {
+        let solver = parse_solver(solver)?;
+        let (m, u) = (&self.inner, &universal.inner);
+        py.detach(|| {
+            let mut g = m.gapfill(u).alternatives(alternatives).exchanges(exchanges);
+            if let Some(x) = growth {
+                g = g.growth(x);
+            }
+            if let Some(s) = solver {
+                g = g.solver(s);
+            }
+            g.run()
+        })
+        .or_raise()
+    }
+
+    /// Dynamic FBA of a batch culture. `metabolites` maps exchange ids to
+    /// starting concentrations (mmol/L) to track; `uptake` maps tracked
+    /// exchanges to Michaelis-Menten `(vmax, km)`. Starts at `biomass`
+    /// gDW/L and steps `step` hours until `until`, or until growth stops.
+    #[pyo3(signature = (metabolites, uptake = None, biomass = 0.01, step = 0.1, until = 10.0, *, solver = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn dfba(
+        &self,
+        py: Python<'_>,
+        metabolites: &Bound<'_, PyDict>,
+        uptake: Option<&Bound<'_, PyDict>>,
+        biomass: f64,
+        step: f64,
+        until: f64,
+        solver: Option<&str>,
+    ) -> PyResult<PyDfba> {
+        let solver = parse_solver(solver)?;
+        let key = |k: &Bound<'_, PyAny>| single_id(k).ok_or_else(|| PyTypeError::new_err("dFBA keys are exchange ids"));
+        let tracked: Vec<(String, f64)> =
+            metabolites.iter().map(|(k, v)| Ok((key(&k)?, v.extract()?))).collect::<PyResult<_>>()?;
+        let kinetics: Vec<(String, (f64, f64))> = match uptake {
+            Some(u) => u.iter().map(|(k, v)| Ok((key(&k)?, v.extract()?))).collect::<PyResult<_>>()?,
+            None => Vec::new(),
+        };
+        let m = &self.inner;
+        let r = py
+            .detach(|| {
+                let mut d = m.dfba().biomass(biomass).step(step).until(until);
+                for (id, c) in &tracked {
+                    d = d.metabolite(id, *c);
+                }
+                for (id, (vmax, km)) in &kinetics {
+                    d = d.uptake(id, *vmax, *km);
+                }
+                if let Some(s) = solver {
+                    d = d.solver(s);
+                }
+                d.run()
+            })
+            .or_raise()?;
+        Ok(PyDfba { inner: r })
+    }
+
+    // ---- editing ----
+
+    /// Removes reactions (ids or `Reaction`s). Metabolites and genes stay.
+    /// Undone by `with model:` like any other change.
+    fn remove_reactions(&mut self, reactions: &Bound<'_, PyAny>) -> PyResult<()> {
+        let ids = ids_arg(reactions)?;
+        self.inner.remove_reactions(ids).or_raise()
+    }
+
+    /// The exchange reactions' ids: boundary reactions of the external
+    /// compartment, without demands and sinks.
+    #[getter]
+    fn exchanges(&self) -> Vec<String> {
+        self.inner.exchanges().into_iter().map(|j| self.inner.reactions[j].id.clone()).collect()
     }
 }
 
