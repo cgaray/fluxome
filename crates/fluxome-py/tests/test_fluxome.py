@@ -492,3 +492,323 @@ def test_repeated_fba_follows_changes(model):
     model.objective = "BIOMASS_Ecoli_core_w_GAM"
     model.add_reaction("FREE_ATP", "adp_c + pi_c + h_c -> atp_c + h2o_c")
     assert model.fba().objective > base
+
+
+# ---- reading and writing MAT files ----
+
+
+def test_mat_files(model, tmp_path):
+    mat = fluxome.read(DATA / "e_coli_core.mat")
+    assert len(mat.reactions) == 95 and len(mat.metabolites) == 72
+    assert math.isclose(mat.fba().objective, GROWTH, rel_tol=1e-7)
+    path = tmp_path / "model.mat"
+    model.reactions["PGK"].bounds = (-5, 5)
+    model.write(path)
+    back = fluxome.read(path)
+    assert back.reactions.ids() == model.reactions.ids()
+    assert back.reactions["PGK"].bounds == (-5.0, 5.0)
+    assert math.isclose(back.fba().objective, model.fba().objective, rel_tol=1e-9)
+
+
+# ---- editing ----
+
+
+def test_remove_reactions_and_exchanges(model):
+    exchanges = model.exchanges
+    assert len(exchanges) == 20 and "EX_glc__D_e" in exchanges and "PGK" not in exchanges
+    pyk = model.reactions["PYK"]
+    with model:
+        model.remove_reactions(["ENO", model.reactions["PGM"]])
+        assert len(model.reactions) == 93 and "ENO" not in model.reactions
+        assert pyk.id == "PYK" and pyk.equation == model.reactions["PYK"].equation  # handles follow the shift
+        assert model.fba().objective < 0.1
+        with pytest.raises(KeyError, match="ENO"):
+            model.remove_reactions("ENO")
+    assert len(model.reactions) == 95 and "ENO" in model.reactions
+    assert math.isclose(model.fba().objective, GROWTH, rel_tol=1e-7)
+    model.remove_reactions("EX_glc__D_e")
+    assert "EX_glc__D_e" not in model.exchanges
+
+
+# ---- gene expression ----
+
+
+def close(a, b):
+    """Equal up to the solver's tolerance, as in the Rust tests."""
+    return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
+
+
+def two_routes():
+    """Two routes from A to P, each of two steps with capacity 10."""
+    m = fluxome.Model("two_routes")
+    m.add_reaction("uptake", "-> A")
+    m.add_reaction("a1", "A -> B", bounds=(0, 10), rule="g1")
+    m.add_reaction("a2", "B -> P", bounds=(0, 10), rule="g2")
+    m.add_reaction("b1", "A -> C", bounds=(0, 10), rule="g3")
+    m.add_reaction("b2", "C -> P", bounds=(0, 10), rule="g4 and g5")
+    m.add_reaction("export", "P ->")
+    m.objective = "export"
+    return m
+
+
+def routes(a, b):
+    return {"g1": a, "g2": a, "g3": b, "g4": b, "g5": 2 * b}
+
+
+def synthetic(m):
+    """The Rust tests' deterministic expression for every gene, in [1, 100]."""
+    return {g.id: 1.0 + (i * 7919 + 13) % 100 for i, g in enumerate(m.genes)}
+
+
+def test_expression():
+    m = two_routes()
+    e = fluxome.Expression({"g1": 4.0, "g4": 2.0, "g5": 3, "nope": 1.0, "g2": None, "g3": float("nan")})
+    assert len(e) == 4 and e["g1"] == 4.0 and e.get("g2") is None and "g3" not in e
+    assert list(e) == ["g1", "g4", "g5", "nope"]
+    assert e.coverage(m) == {"matched": 3, "unknown": ["nope"], "missing": ["g2", "g3"]}
+    assert e.reaction_values(m) == {"a1": 4.0, "b2": 2.0}
+    assert e.reaction_values(m, and_="max")["b2"] == 3.0
+    assert len(fluxome.Expression([("g1", 1.0), ("g2", 2.0)])) == 2
+    f = fluxome.Expression.read(DATA / "eflux_toy_control.tsv")
+    assert len(f) == 5 and f["g4"] == 80.0
+    with pytest.raises(FileNotFoundError):
+        fluxome.Expression.read(DATA / "nope.tsv")
+    with pytest.raises(ValueError, match="infinite"):
+        fluxome.Expression({"g1": float("inf")})
+    with pytest.raises(TypeError):
+        fluxome.Expression(3)
+
+
+def test_expression_from_pandas():
+    pd = pytest.importorskip("pandas")
+    s = pd.Series({"g1": 100.0, "g2": 100.0, "g3": 20.0, "g4": 20.0, "g5": float("nan")})
+    e = fluxome.Expression(s)
+    assert len(e) == 4
+    assert e.to_pandas().to_dict() == e.to_dict()
+    # a Series works directly too: b2 = min(g4, g5) = g4 without g5's data
+    assert close(two_routes().eflux(s).objective, 12.0)
+
+
+def test_eflux():
+    m = two_routes()
+    # route a at 100 keeps its capacity, route b at 20 gets a fifth: 10 + 2
+    sol = m.eflux(fluxome.Expression(routes(100, 20)))
+    assert close(sol.objective, 12.0) and close(sol["b2"], 2.0)
+    sol = m.eflux(routes(20, 100), pfba=True)
+    assert close(sol.objective, 12.0) and close(sol["a1"], 2.0)
+    # a normalizer below the maximum caps scales at 1: route b at 20/40
+    assert close(m.eflux(routes(100, 20), normalize=40).objective, 15.0)
+    assert close(m.eflux(routes(100, 20), normalize="p0").objective, 20.0)
+    with pytest.raises(ValueError, match="non-negative"):
+        m.eflux({"g1": -1.0})
+    with pytest.raises(ValueError, match="normalize"):
+        m.eflux(routes(1, 1), normalize="mean")
+    with pytest.raises(ValueError, match="and_"):
+        m.eflux(routes(1, 1), and_="prod")
+    # eflux-rs's toy example: 800 for the control, 200 for drug A
+    toy = fluxome.read(DATA / "eflux_toy.json")
+    c = toy.eflux(fluxome.Expression.read(DATA / "eflux_toy_control.tsv")).objective
+    d = toy.eflux(fluxome.Expression.read(DATA / "eflux_toy_drugA.tsv")).objective
+    assert close(c, 800.0) and close(d, 200.0)
+
+
+def test_eflux_on_e_coli_core(model):
+    e = synthetic(model)
+    sol = model.eflux(e)
+    assert 0 < sol.objective <= GROWTH + 1e-9
+    p = model.eflux(e, pfba=True, solver="feasible")
+    assert close(p.objective, sol.objective)
+    assert p.total_flux <= sol.total_flux + 1e-6
+    # uniform data with or = max scales nothing: plain FBA
+    flat = model.eflux({g: 1.0 for g in model.genes.ids()}, or_="max")
+    assert close(flat.objective, GROWTH)
+
+
+def test_gimme():
+    m = two_routes()
+    r = m.gimme(routes(100, 10), threshold=50, fraction=0.5)
+    assert close(r.inconsistency, 0.0) and r.used_below == {}
+    assert close(r["a2"], 10.0) and close(r.solution["b1"], 0.0)
+    # the full optimum needs route b: 10 flux through two reactions 40 below
+    r = m.gimme(routes(100, 10), threshold=50, fraction=1.0)
+    assert close(r.solution.objective, 20.0) and close(r.objective, 20.0)
+    assert close(r.inconsistency, 800.0) and r.threshold == 50.0
+    assert sorted(r.used_below) == ["b1", "b2"]
+
+
+def test_gimme_on_e_coli_core(model):
+    e = fluxome.Expression(synthetic(model))
+    r = model.gimme(e, threshold=0.0, fraction=1.0)
+    assert close(r.solution.objective, GROWTH) and r.inconsistency == 0.0
+    r9 = model.gimme(e)
+    assert r9.threshold > 1.0 and r9.inconsistency > 0.0
+    assert r9.solution.objective >= 0.9 * GROWTH - 1e-6
+    r1 = model.gimme(e, threshold=r9.threshold, fraction=1.0)
+    assert r1.inconsistency >= r9.inconsistency - 1e-6
+    # the score is what it says
+    values = e.reaction_values(model)
+    score = sum((r9.threshold - x) * abs(r9[j]) for j, x in values.items() if x < r9.threshold)
+    assert close(score, r9.inconsistency)
+
+
+def test_imat():
+    m = two_routes()
+    r = m.imat(routes(100, 10), low=20, high=50, epsilon=1.0)
+    assert r.high == ["a1", "a2"] and r.low == ["b1", "b2"]
+    assert r.active == ["a1", "a2"] and r.inactive == ["b1", "b2"]
+    assert r.score == 4 and r.thresholds == (20.0, 50.0)
+    assert r["a1"] >= 1.0 - 1e-6 and abs(r.solution["b1"]) < 1e-9
+    r = m.imat(routes(10, 100), low=20, high=50)
+    assert r.active == ["b1", "b2"]
+    # a route can't be both on and off: one call is lost
+    e = {"g1": 10, "g2": 10, "g3": 100, "g4": 1, "g5": 1}
+    assert m.imat(e, low=20, high=50).score == 3
+    with pytest.raises(ValueError):
+        m.imat(e, low=50, high=20)
+
+
+def test_imat_on_e_coli_core(model):
+    r = model.imat(synthetic(model), epsilon=1.0)
+    assert r.high and r.low
+    for rid in r.high:
+        assert (rid in r.active) == (abs(r[rid]) >= 1.0 - 1e-6)
+    for rid in r.low:
+        assert (rid in r.inactive) == (abs(r[rid]) <= 1e-6)
+    assert r.score == len(r.active) + len(r.inactive) > max(len(r.high), len(r.low))
+
+
+# ---- envelopes, media, gap-filling and dynamic FBA ----
+
+
+def test_envelope(model):
+    # cobrapy's production_envelope(model, [biomass], objective="EX_ac_e", points=5)
+    env = model.envelope("EX_ac_e", points=5)
+    assert env.target == "EX_ac_e" and env.x == ["BIOMASS_Ecoli_core_w_GAM"]
+    assert env.carbon_sources == ["EX_glc__D_e"]
+    x = [0.0, 0.2184803767, 0.4369607535, 0.6554411302, 0.8739215070]
+    top = [20.0, 16.6794259941, 13.3588519882, 9.1917253638, 0.0]
+    carbon = [0.6666666667, 0.55598086647, 0.44529506627, 0.30639084546, 0.0]
+    assert len(env) == 5
+    for p, xk, mk, ck in zip(env, x, top, carbon):
+        assert p.x[0] == pytest.approx(xk, abs=1e-8)
+        assert p.min == 0.0 and p.max == pytest.approx(mk, abs=1e-6)
+        assert p.carbon_yield_min == 0.0 and p.carbon_yield_max == pytest.approx(ck, abs=1e-7)
+    assert env[-1].x == env[4].x and len(env.axis("BIOMASS_Ecoli_core_w_GAM")) == 5
+    with pytest.raises(ValueError):
+        env.axis("EX_ac_e")
+    with pytest.raises(IndexError):
+        env[5]
+    # against glucose uptake
+    g = model.envelope(model.reactions["EX_ac_e"], x=["EX_glc__D_e"], points=5)
+    assert [p.x[0] for p in g] == pytest.approx([-10.0, -7.6198571429, -5.2397142857, -2.8595714286, -0.4794285714])
+    assert [p.max for p in g] == pytest.approx([20.0, 15.2397142857, 10.4794285714, 5.7191428571, 0.0], abs=1e-6)
+    # two axes: the grid of all combinations
+    assert len(model.envelope("EX_ac_e", x=["EX_glc__D_e", "EX_o2_e"], points=3)) == 9
+    with pytest.raises(KeyError):
+        model.envelope("EX_nope")
+
+
+def test_envelope_pandas(model):
+    pd = pytest.importorskip("pandas")
+    df = model.envelope("EX_ac_e", x=["EX_glc__D_e", "EX_o2_e"], points=3).to_pandas()
+    assert isinstance(df, pd.DataFrame) and len(df) == 9
+    assert list(df.columns) == ["EX_glc__D_e", "EX_o2_e", "min", "max", "carbon_yield_min", "carbon_yield_max"]
+    assert df["max"].isna().any()  # some combinations are infeasible
+
+
+def test_phase_plane(model):
+    # cobrapy's flux_maximum; None where infeasible
+    growth = [0.0, 0.4575444504, 0.8326136427, 0.2116629497, None, 0.0219359882, 0.4794804387, 0.1150003187,
+              None, None, 0.0438719764, 0.0183376877, None, None, None, None]  # fmt: skip
+    plane = model.phase_plane("EX_glc__D_e", "EX_o2_e", points=4)
+    assert plane.x == ("EX_glc__D_e", "EX_o2_e") and len(plane) == 16
+    assert plane.axis(1) == pytest.approx([-60.0, -40.0, -20.0, 0.0])
+    for p, z in zip(plane, growth):
+        assert p.objective == (None if z is None else pytest.approx(z, abs=1e-7))
+    p = plane.at(0, 2)
+    assert p.x == pytest.approx((-10.0, -20.0)) and p.objective == plane[2].objective
+    assert len(p.shadow_prices) == 72 and math.isfinite(p.shadow_prices["glc__D_e"])
+    assert all(math.isfinite(s) for s in p.slopes)
+    assert plane[4].objective is None and plane[4].shadow_prices == {}
+
+
+def test_phase_plane_numpy_and_pandas(model):
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    plane = model.phase_plane("EX_glc__D_e", "EX_o2_e", points=4)
+    grid = plane.to_numpy()
+    assert grid.shape == (4, 4) and np.isnan(grid[1, 0]) and grid[0, 2] == pytest.approx(0.8326136427)
+    assert np.array_equal(np.asarray(plane), grid, equal_nan=True)
+    df = plane.to_pandas()
+    assert isinstance(df, pd.DataFrame) and len(df) == 16
+    assert list(df.columns) == ["EX_glc__D_e", "EX_o2_e", "objective", "slope_x", "slope_y"]
+
+
+def test_minimal_medium(model):
+    # cobrapy's minimal_medium(model, 0.1)
+    medium = model.minimal_medium(growth=0.1)
+    assert medium.total == pytest.approx(6.7870575, rel=1e-7)
+    assert list(medium) == ["EX_glc__D_e", "EX_nh4_e", "EX_o2_e", "EX_pi_e"] == medium.keys()
+    assert medium["EX_nh4_e"] == pytest.approx(0.54528, rel=1e-7)
+    assert dict(medium.items())["EX_pi_e"] == pytest.approx(0.36787, rel=1e-7)
+    assert medium["EX_co2_e"] == 0.0 and "EX_co2_e" not in medium and medium.get("EX_co2_e") is None
+    with pytest.raises(KeyError):
+        medium["EX_nope"]
+    assert model.minimal_medium(0.5).total == pytest.approx(22.74862083333335, rel=1e-7)
+    # without oxygen: anaerobic growth needs only three uptakes
+    fewest = model.minimal_medium(growth=0.1, minimize_components=True)
+    assert fewest.keys() == ["EX_glc__D_e", "EX_nh4_e", "EX_pi_e"]
+    media = model.minimal_medium(growth=0.1, alternatives=5)
+    assert isinstance(media, list) and len(media) == 1 and media[0].keys() == fewest.keys()
+    with pytest.raises(fluxome.Infeasible):
+        model.minimal_medium(growth=1.0)
+
+
+def test_minimal_medium_pandas(model):
+    pd = pytest.importorskip("pandas")
+    s = model.minimal_medium().to_pandas()
+    assert isinstance(s, pd.Series) and s.sum() == pytest.approx(6.7870575, rel=1e-7)
+
+
+def test_gapfill(model):
+    draft = model.copy()
+    # without enolase and phosphoglycerate mutase, glucose can't reach pyruvate
+    draft.remove_reactions(["ENO", "PGM"])
+    universal = fluxome.Model("universal")
+    for rid in ["ENO", "PGM"]:
+        universal.add_reaction(rid, model.reactions[rid].equation)
+    universal.add_reaction("BYPASS", "3pg_c -> pep_c + h2o_c")
+    universal.add_reaction("DECOY", "pyr_c -> lac__D_c")
+    assert draft.gapfill(universal, growth=0.5, alternatives=3) == [["BYPASS"], ["ENO", "PGM"]]
+    assert draft.gapfill(universal, growth=0.5) == [["BYPASS"]]
+    draft.add_reaction("BYPASS", "3pg_c -> pep_c + h2o_c")
+    assert draft.fba().objective > 0.5
+
+
+def test_dfba(model):
+    run = model.dfba(
+        {"EX_glc__D_e": 15.0, "EX_ac_e": 0.0},
+        uptake={"EX_glc__D_e": (10.0, 0.015)},
+        biomass=0.01,
+        step=0.05,
+        until=16.0,
+    )
+    assert run.exchanges == ["EX_glc__D_e", "EX_ac_e"]
+    times, biomass, glucose = run.times, run.biomass, run.concentrations["EX_glc__D_e"]
+    assert len(times) == len(biomass) == len(run.growth) == len(glucose) == len(run)
+    # exponential phase at the FBA growth rate; glucose runs out before the end
+    assert run.growth[0] == pytest.approx(0.8739, abs=1e-3)
+    assert glucose[-1] < 1e-6 and times[-1] < 16.0
+    assert 0.08 < (biomass[-1] - biomass[0]) / 15.0 < 0.1
+    assert all(b >= a for a, b in zip(biomass, biomass[1:]))
+    with pytest.raises(ValueError, match="untracked"):
+        model.dfba({"EX_ac_e": 0.0}, uptake={"EX_glc__D_e": (10.0, 0.015)})
+    with pytest.raises(KeyError):
+        model.dfba({"EX_nope": 1.0})
+
+
+def test_dfba_pandas(model):
+    pd = pytest.importorskip("pandas")
+    df = model.dfba({"EX_glc__D_e": 15.0}, step=0.5, until=2.0).to_pandas()
+    assert isinstance(df, pd.DataFrame) and df.index.name == "time"
+    assert list(df.columns) == ["biomass", "growth", "EX_glc__D_e"] and list(df.index) == [0.0, 0.5, 1.0, 1.5, 2.0]

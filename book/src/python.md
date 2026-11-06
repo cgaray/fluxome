@@ -70,7 +70,7 @@ print(model.summary())                                 # uptakes and secretions
 
 ## Models
 
-`fluxome.read(path)` reads COBRA JSON (`.json`) or SBML (`.xml`, `.sbml`); problems found in an SBML file are issued as `UserWarning`s. `model.write(path)` writes either format, again by extension. `fluxome.Model("toy")` is an empty model.
+`fluxome.read(path)` reads COBRA JSON (`.json`), SBML (`.xml`, `.sbml`) or COBRA Toolbox MAT-files (`.mat`); problems found in an SBML or MAT file are issued as `UserWarning`s. `model.write(path)` writes any of the three, again by extension. `fluxome.Model("toy")` is an empty model.
 
 `model.reactions`, `model.metabolites` and `model.genes` are views of the model, indexed by id or position:
 
@@ -97,7 +97,9 @@ toy.fba().objective                  # 5.0
 
 `model.objective` reads the objective as `{id: coefficient}`; `model.objective_direction` is `"max"` or `"min"`.
 
-`with model:` undoes every change made inside the block, as in cobrapy. `model.copy()` is an independent copy; `model.without_genes([...])` and `model.without_reactions([...])` are copies with those genes or reactions removed.
+`model.remove_reactions(["ENO", "PGM"])` removes reactions; metabolites and genes stay. `model.exchanges` lists the exchange reactions' ids: the boundary reactions of the external compartment, without demands and sinks.
+
+`with model:` undoes every change made inside the block, including added and removed reactions, as in cobrapy. `model.copy()` is an independent copy; `model.without_genes([...])` and `model.without_reactions([...])` are copies with those genes or reactions blocked.
 
 ## Analyses
 
@@ -114,8 +116,56 @@ Each analysis is a method. The Rust builder settings are keyword arguments, and 
 | `model.remove_loops(solution)` | `model.remove_loops(&sol)?` | `Solution` |
 | `model.summary(solution=None)` | `model.summary(&sol)` | `Summary` (pFBA's if no solution) |
 | `model.check(flux=True)` | `model.check().flux(..).run()?` | `QualityReport` |
+| `model.eflux(expr, normalize="max", pfba=False)` | `model.eflux(&expr).normalize(..).pfba(..).run()?` | `Solution` |
+| `model.gimme(expr, threshold=None, fraction=0.9)` | `model.gimme(&expr).threshold(..).fraction(..).run()?` | `GimmeResult` |
+| `model.imat(expr, low=None, high=None, epsilon=1.0)` | `model.imat(&expr).low(..).high(..).epsilon(..).run()?` | `ImatResult` |
+| `model.envelope(target, x=None, points=20, carbon_sources=None)` | `model.envelope(t).x(..).points(..).carbon_sources(..).run()?` | `EnvelopeResult` |
+| `model.phase_plane(x, y, points=20)` | `model.phase_plane(x, y).points(..).run()?` | `PhasePlaneResult` |
+| `model.minimal_medium(growth=0.1, minimize_components=False, alternatives=None)` | `model.minimal_medium().growth(..).minimize_components().run()?`, `.alternatives(k)?` | `Medium`, or a list of them with `alternatives` |
+| `model.gapfill(universal, growth=None, alternatives=1, exchanges=False)` | `model.gapfill(&universal).growth(..).alternatives(..).exchanges(..).run()?` | a list of lists of reaction ids |
+| `model.dfba(metabolites, uptake=None, biomass=0.01, step=0.1, until=10.0)` | `model.dfba().metabolite(..).uptake(..).biomass(..).step(..).until(..).run()?` | `DfbaResult` |
 
 `deletions` deletes genes by default; `genes=[...]` limits the scan to some, and `reactions=True` deletes reactions instead (or `reactions=[...]` some reactions). `method="moma"` or `"room"` predicts each mutant with [linear MOMA or ROOM](guide/deletions.md).
+
+### Gene expression
+
+[E-Flux, GIMME and iMAT](guide/expression.md) take expression data as a `fluxome.Expression`, a dict of gene id to value, or a pandas `Series`:
+
+```python
+expr = fluxome.Expression.read("expression.tsv")   # or Expression({"b0001": 4.2, ...}), Expression(series)
+expr.coverage(model)                               # {'matched': ..., 'unknown': [...], 'missing': [...]}
+
+sol = model.eflux(expr, normalize="p95")           # "max" (default), a percentile, or a number
+gimme = model.gimme(expr, threshold=40, fraction=0.9)
+gimme.inconsistency, gimme.used_below              # score, {id: flux} below the threshold
+imat = model.imat(expr, low=20, high=80)
+imat.score, imat.active, imat.inactive             # calls the fluxes agree with
+```
+
+`None` and NaN values leave a gene without data. Rules combine genes with `and_="min"` and `or_="sum"`; each takes `"min"`, `"max"` or `"sum"`. `GimmeResult` and `ImatResult` hold the `.solution`, and `result["PGI"]` is a flux.
+
+### Envelopes, media, gap-filling and dynamic FBA
+
+```python
+env = model.envelope("EX_ac_e", points=20)                # acetate against growth
+env.to_pandas()                                            # BIOMASS_Ecoli_core_w_GAM, min, max, carbon_yield_min, carbon_yield_max
+for p in model.envelope("EX_ac_e", x=["EX_glc__D_e"]):     # against glucose uptake
+    print(p.x[0], p.min, p.max)
+
+plane = model.phase_plane("EX_glc__D_e", "EX_o2_e", points=20)
+plane.to_numpy()                                           # 20 x 20 growth rates, NaN where infeasible
+
+medium = model.minimal_medium(growth=0.1)                  # {exchange id: uptake}, medium.total
+model.minimal_medium(minimize_components=True)             # fewest uptakes (a MILP)
+
+fills = draft.gapfill(universal, growth=0.05, alternatives=3)   # [['BYPASS'], ['ENO', 'PGM'], ...]
+
+run = model.dfba({"EX_glc__D_e": 15.0, "EX_ac_e": 0.0}, uptake={"EX_glc__D_e": (10.0, 0.015)},
+                 step=0.05, until=16.0)
+run.to_pandas().plot()                                     # biomass, growth and concentrations over time
+```
+
+See [Envelopes and media](guide/envelopes.md), [Quality](guide/quality.md) for gap-filling, and [Dynamic FBA](guide/dfba.md).
 
 ## Results
 
@@ -126,6 +176,12 @@ Each analysis is a method. The Rust builder settings are keyword arguments, and 
 | `DeletionResult` | `.wild_type`; `res["b1779"]` or, for pairs, `res["b3916", "b1723"]`, a `Deletion` with `.ids`, `.objective` (`None` if infeasible) and `.relative`; `.lethal(threshold=0.01)`; `.to_dict()`; `.to_pandas()`. |
 | `Samples` | a samples × reactions matrix: `.to_numpy()` (or `numpy.asarray(samples)`), `.to_pandas()` (one column per reaction, as cobrapy), `.tolist()`; `s["PGK"]` (a list), `s.mean("PGK")`, `s.std(..)`, `s.quantile(.., q)`. |
 | `QualityReport` | `.score`; `report["mass_balance"]`, a `Finding` with `.verdict`, `.score`, `.summary`, `.items`; `print(report)` for a table. |
+| `GimmeResult` | `.solution`, `.objective`, `.inconsistency`, `.threshold`, `.used_below` (`{id: flux}`); `r["PGI"]` (a flux). |
+| `ImatResult` | `.solution`; `.high`, `.low`, `.active`, `.inactive` (lists of ids); `.score`; `.thresholds` (`(low, high)`); `r["PGI"]`. |
+| `EnvelopeResult` | a list of `EnvelopePoint`s (`.x`, `.min`, `.max`, `.carbon_yield_min`, `.carbon_yield_max`; `None` where infeasible): `env[0]`, `for p in env`; `.target`, `.x`, `.carbon_sources`, `.axis(id)`; `.to_pandas()`. |
+| `PhasePlaneResult` | a list of `PhasePoint`s (`.x`, `.objective`, `.slopes`, `.shadow_prices`), the second axis varying fastest; `.at(i, j)`, `.axis(k)`; `.to_numpy()` (the objective as a 2-D grid), `.to_pandas()`. |
+| `Medium` | a mapping from exchange id to uptake, in model order: `m["EX_glc__D_e"]` (0 for an exchange outside the medium), `list(m)`, `m.items()`; `.total`; `.to_pandas()` (a `Series`). |
+| `DfbaResult` | `.times`, `.biomass`, `.growth` (lists), `.concentrations` (`{exchange id: list}`); `.to_pandas()` (indexed by `time`). |
 
 ## Errors
 
@@ -172,13 +228,15 @@ Like cobrapy's `optimize()`, `model.fba()` keeps its LP between calls. Changes t
 
 | cobrapy | fluxome |
 |---|---|
-| `cobra.io.read_sbml_model(p)`, `load_json_model(p)` | `fluxome.read(p)` |
-| `cobra.io.write_sbml_model(m, p)`, `save_json_model(m, p)` | `model.write(p)` |
+| `cobra.io.read_sbml_model(p)`, `load_json_model(p)`, `load_matlab_model(p)` | `fluxome.read(p)` |
+| `cobra.io.write_sbml_model(m, p)`, `save_json_model(m, p)`, `save_matlab_model(m, p)` | `model.write(p)` |
 | `model.reactions.get_by_id("PGK")` | `model.reactions["PGK"]` (`get_by_id` works too) |
 | `rxn.reaction` | `rxn.equation` (`rxn.reaction` works too) |
 | `rxn.gene_reaction_rule` | `rxn.gene_rule` (`gene_reaction_rule` works too) |
 | `rxn.bounds = (-10, 10)`, `rxn.knock_out()` | the same |
 | `model.add_reactions([Reaction(...)])` + `rxn.build_reaction_from_string(..)` | `model.add_reaction("PGK", "3pg_c + atp_c <=> 13dpg_c + adp_c", bounds=.., rule=..)` |
+| `model.remove_reactions([...])` | the same (ids or `Reaction`s) |
+| `model.exchanges` | `model.exchanges` (ids) |
 | `model.objective = "ATPM"` | the same |
 | `model.optimize()`, `model.slim_optimize()` | `model.fba()` (`optimize()` works too), `model.fba().objective` |
 | `solution.objective_value` | `sol.objective` |
@@ -193,9 +251,13 @@ Like cobrapy's `optimize()`, `model.fba()` keeps its LP between calls. Changes t
 | `room(mutant, solution=..)` | `mutant.room(model.pfba())` |
 | `cobra.sampling.sample(model, 1000)` | `model.sample(1000).to_pandas()` |
 | `loopless_solution(model)` | `model.remove_loops(model.fba())` |
+| `production_envelope(model, ["EX_glc__D_e"], objective="EX_ac_e", points=20)` | `model.envelope("EX_ac_e", x=["EX_glc__D_e"]).to_pandas()` |
+| `minimal_medium(model, 0.1)` | `model.minimal_medium(growth=0.1).to_pandas()` |
+| `minimal_medium(model, 0.1, minimize_components=5)` | `model.minimal_medium(growth=0.1, alternatives=5)` |
+| `gapfill(model, universal, lower_bound=0.05, iterations=3)` | `model.gapfill(universal, growth=0.05, alternatives=3)` (`exchange_reactions=True`: `exchanges=True`) |
 | `with model: ...` | the same |
 | `model.summary()` | `print(model.summary())` |
 | `model.copy()`, `cobra.manipulation.knock_out_model_genes` | `model.copy()`, `model.without_genes([...])` |
 | `cobra.exceptions.Infeasible` | `fluxome.Infeasible` |
 
-What isn't there yet: removing reactions or metabolites, `Reaction` and `Metabolite` objects outside a model, medium helpers (`model.medium`), and annotations from Python.
+What isn't there yet: removing metabolites or genes, `Reaction` and `Metabolite` objects outside a model, setting the medium (`model.medium = {...}`), and annotations from Python.
