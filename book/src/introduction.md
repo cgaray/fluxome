@@ -36,7 +36,7 @@ EX_ac_e        -0.000 mmol/gDW/h
 
 ## What is inside
 
-- **Model files:** COBRA JSON, read and write. SBML: read Level 2 files with COBRA notes and Level 3 files with the fbc package (versions 1–3), including gene-product associations, objectives and user-defined constraints.
+- **Model files:** COBRA JSON, read and write. SBML: read Level 2 files with COBRA notes and Level 3 files with the fbc package (versions 1–3), including gene-product associations, objectives, user-defined constraints and groups; write Level 3 fbc files as cobrapy does.
 - **Analyses:** flux balance analysis, parsimonious FBA, flux variability analysis, and single and double gene or reaction deletions. Repeated solves (deletion scans, FVA) run in parallel and restart from the previous solution.
 - **Models in code:** a plain `Model` type with gene-reaction rules parsed into trees, and linear constraints beyond mass balance (enzyme pools, coupling constraints).
 

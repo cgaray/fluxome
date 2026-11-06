@@ -1,4 +1,5 @@
-//! SBML reader for constraint-based models:
+//! SBML for constraint-based models: a reader, and a writer ([`to_string`])
+//! of Level 3 fbc files as cobrapy writes them. The reader takes:
 //!
 //! - **Level 3 fbc** v1–v3: species `fbc:charge`/`fbc:chemicalFormula`, flux
 //!   bounds as `fbc:lower/upperFluxBound` parameter references (v2+) or
@@ -9,7 +10,9 @@
 //!   notes (`GENE_ASSOCIATION: ...`).
 //!
 //! fbc v3 user-defined constraints become [`crate::Constraint`]s when they
-//! are linear in reaction fluxes; others are skipped with a warning.
+//! are linear in reaction fluxes; others are skipped with a warning. Groups
+//! (the `groups` package) of kind `partonomy` give their member reactions'
+//! subsystems, ahead of notes.
 //!
 //! Where both are present, fbc wins. Boundary species (`boundaryCondition=
 //! "true"`) are dropped from reactions, which leaves exchange reactions with
@@ -21,14 +24,15 @@
 //!
 //! By default ids are cleaned up as cobrapy does: the `R_`, `M_` and `G_`
 //! prefixes are stripped and `__65__`-style escapes decoded (see
-//! [`SbmlOptions`]).
+//! [`SbmlOptions`]); compartment and constraint ids are decoded too. The
+//! writer adds the prefixes and escapes, so ids round-trip.
 
 use std::collections::{HashMap, HashSet};
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
-use crate::gpr::Expr;
+use crate::gpr::{Expr, Gpr};
 use crate::{Annotation, Compartment, Constraint, Error, Gene, Metabolite, Model, Reaction};
 
 #[derive(Debug, Clone)]
@@ -157,6 +161,14 @@ struct RawConstraint {
     components: Vec<(String, String, String)>,
 }
 
+/// A groups-package group; partonomies name reactions' subsystems.
+struct Group {
+    id: String,
+    name: String,
+    kind: String,
+    members: Vec<String>,
+}
+
 #[derive(Default)]
 struct Objective {
     id: String,
@@ -180,6 +192,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     let mut flux_bounds_v1: Vec<(String, String, f64)> = Vec::new();
     let mut objectives: Vec<Objective> = Vec::new();
     let mut constraints: Vec<RawConstraint> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
     let mut active_objective: Option<String> = None;
     let mut warnings = Vec::new();
 
@@ -279,7 +292,11 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                     }
                     "geneProduct" => {
                         let id = attr(e, "fbc:id")?.or(attr(e, "id")?).unwrap_or_default();
-                        let name = attr(e, "fbc:name")?.or(attr(e, "name")?).or(attr(e, "fbc:label")?).unwrap_or_default();
+                        // the label is often just the id (cobrapy writes it so); it is
+                        // the name only when it differs
+                        let plain = decode(id.strip_prefix("G_").unwrap_or(&id));
+                        let label = attr(e, "fbc:label")?.filter(|l| *l != id && *l != plain);
+                        let name = attr(e, "fbc:name")?.or(attr(e, "name")?).or(label).unwrap_or_default();
                         let mut g = Gene { id, name, ..Default::default() };
                         if let Some(t) = sbo {
                             g.annotation.insert("sbo".into(), vec![t]);
@@ -317,6 +334,17 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                         attr(e, "fbc:operation")?.or(attr(e, "operation")?).unwrap_or_default(),
                         number(attr(e, "fbc:value")?.or(attr(e, "value")?), "flux bound")?.unwrap_or(0.0),
                     )),
+                    "group" => groups.push(Group {
+                        id: attr(e, "groups:id")?.or(attr(e, "id")?).unwrap_or_default(),
+                        name: attr(e, "groups:name")?.or(attr(e, "name")?).unwrap_or_default(),
+                        kind: attr(e, "groups:kind")?.or(attr(e, "kind")?).unwrap_or_default(),
+                        members: Vec::new(),
+                    }),
+                    "member" => {
+                        if let (Some(g), Some(r)) = (groups.last_mut(), attr(e, "groups:idRef")?.or(attr(e, "idRef")?)) {
+                            g.members.push(r);
+                        }
+                    }
                     "listOfObjectives" => active_objective = attr(e, "fbc:activeObjective")?.or(attr(e, "activeObjective")?),
                     "objective" => objectives.push(Objective {
                         id: attr(e, "fbc:id")?.or(attr(e, "id")?).unwrap_or_default(),
@@ -413,7 +441,8 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     };
     let mut model = Model::new(clean(&model_id, ""));
     model.name = model_name;
-    model.compartments = compartments;
+    model.compartments =
+        compartments.into_iter().map(|c: Compartment| Compartment { id: clean(&c.id, ""), name: c.name }).collect();
 
     let boundary: HashSet<&str> = species.iter().filter(|s| s.boundary).map(|s| s.metabolite.id.as_str()).collect();
     let met_ids =
@@ -424,6 +453,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         if !s.boundary {
             let mut m = s.metabolite.clone();
             m.id = met_ids[m.id.as_str()].clone();
+            m.compartment = clean(&m.compartment, "");
             model.add_metabolite(m)?;
         }
     }
@@ -431,6 +461,15 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         let mut g = g.clone();
         g.id = gene_ids[g.id.as_str()].clone();
         model.add_gene(g)?;
+    }
+
+    // a reaction's subsystem is its first partonomy group, else from notes
+    let mut subsystems: HashMap<&str, &str> = HashMap::new();
+    for g in groups.iter().filter(|g| g.kind == "partonomy") {
+        let name = if g.name.is_empty() { &g.id } else { &g.name };
+        for m in &g.members {
+            subsystems.entry(m.as_str()).or_insert(name.as_str());
+        }
     }
 
     let objective = active_objective.as_ref().and_then(|id| objectives.iter().find(|o| &o.id == id)).or(objectives.first());
@@ -480,7 +519,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
             upper_bound: upper.unwrap_or(1000.0),
             objective_coefficient,
             gpr: None,
-            subsystem: r.subsystem.clone(),
+            subsystem: subsystems.get(r.id.as_str()).map_or_else(|| r.subsystem.clone(), |s| s.to_string()),
             annotation: r.annotation.clone(),
             id,
         })?;
@@ -504,7 +543,8 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         }
     }
     for c in &constraints {
-        if let Some(k) = constraint(c, &parameters, &rxn_ids, &model, &mut warnings) {
+        if let Some(mut k) = constraint(c, &parameters, &rxn_ids, &model, &mut warnings) {
+            k.id = clean(&k.id, "");
             model.add_constraint(k)?;
         }
     }
@@ -626,6 +666,473 @@ fn note_line(line: &str, owner: Owner, species: &mut [RawSpecies], reactions: &m
     }
 }
 
+// ---- writing ---------------------------------------------------------------
+
+const CORE_NS: &str = "http://www.sbml.org/sbml/level3/version1/core";
+const FBC_V2_NS: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
+const FBC_V3_NS: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version3";
+const GROUPS_NS: &str = "http://www.sbml.org/sbml/level3/version1/groups/version1";
+const UNITS: &str = "mmol_per_gDW_per_hr";
+
+/// Escapes `id` into an SBML SId (`[A-Za-z_][A-Za-z0-9_]*`) after `prefix`:
+/// other characters become `__NN__` (decimal character code), which
+/// [`decode`] undoes. Underscores are escaped too where they would make the
+/// decoding ambiguous (`a_(` or a literal `__40__`).
+fn sid(prefix: &str, id: &str) -> String {
+    let escape = |all_underscores: bool| {
+        let mut out = String::from(prefix);
+        for c in id.chars() {
+            // a digit can't start an id
+            let keep = c.is_ascii_alphabetic() || (c.is_ascii_digit() && !out.is_empty()) || (c == '_' && !all_underscores);
+            if keep {
+                out.push(c);
+            } else {
+                out.push_str(&format!("__{}__", c as u32));
+            }
+        }
+        out
+    };
+    let out = escape(false);
+    if decode(&out[prefix.len()..]) == id { out } else { escape(true) }
+}
+
+/// Escapes text for an XML attribute value.
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // kept through attribute-value normalization
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\t' => out.push_str("&#9;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A number as SBML writes it: `INF`/`-INF` for infinities, else the
+/// shortest form that reads back exactly.
+fn num(x: f64) -> String {
+    if x == f64::INFINITY {
+        "INF".into()
+    } else if x == f64::NEG_INFINITY {
+        "-INF".into()
+    } else {
+        let s = x.to_string();
+        if s.len() > 24 { format!("{x:e}") } else { s }
+    }
+}
+
+/// An indented XML writer. Attributes with empty values are left out.
+struct Xml {
+    out: String,
+    depth: usize,
+}
+
+impl Xml {
+    fn tag(&mut self, name: &str, attrs: &[(&str, &str)], close: &str) {
+        self.out.push_str(&"  ".repeat(self.depth));
+        self.out.push('<');
+        self.out.push_str(name);
+        for (k, v) in attrs.iter().filter(|(_, v)| !v.is_empty()) {
+            self.out.push_str(&format!(" {k}=\"{}\"", esc(v)));
+        }
+        self.out.push_str(close);
+        self.out.push('\n');
+    }
+
+    fn start(&mut self, name: &str, attrs: &[(&str, &str)]) {
+        self.tag(name, attrs, ">");
+        self.depth += 1;
+    }
+
+    fn empty(&mut self, name: &str, attrs: &[(&str, &str)]) {
+        self.tag(name, attrs, "/>");
+    }
+
+    /// An element that is empty when `children` is false.
+    fn open(&mut self, name: &str, attrs: &[(&str, &str)], children: bool) {
+        if children { self.start(name, attrs) } else { self.empty(name, attrs) }
+    }
+
+    fn end(&mut self, name: &str) {
+        self.depth -= 1;
+        self.out.push_str(&"  ".repeat(self.depth));
+        self.out.push_str(&format!("</{name}>\n"));
+    }
+
+    /// MIRIAM cross-references as `bqbiol:is` identifiers.org URIs.
+    fn annotation(&mut self, metaid: &str, refs: &[(&str, &str)]) {
+        self.start("annotation", &[]);
+        self.start(
+            "rdf:RDF",
+            &[
+                ("xmlns:rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+                ("xmlns:bqbiol", "http://biomodels.net/biology-qualifiers/"),
+            ],
+        );
+        self.start("rdf:Description", &[("rdf:about", &format!("#{metaid}"))]);
+        self.start("bqbiol:is", &[]);
+        self.start("rdf:Bag", &[]);
+        for (ns, id) in refs {
+            self.empty("rdf:li", &[("rdf:resource", &format!("https://identifiers.org/{ns}/{id}"))]);
+        }
+        for name in ["rdf:Bag", "bqbiol:is", "rdf:Description", "rdf:RDF", "annotation"] {
+            self.end(name);
+        }
+    }
+}
+
+/// The `sboTerm` attribute and the remaining cross-references of an
+/// annotation. A single valid `"sbo"` entry becomes the attribute; others
+/// are written as identifiers.org `sbo` URIs, which read back the same.
+fn split_annotation(a: &Annotation) -> (&str, Vec<(&str, &str)>) {
+    let valid = |t: &str| t.len() == 11 && t.starts_with("SBO:") && t[4..].bytes().all(|b| b.is_ascii_digit());
+    let sbo = match a.get("sbo").map(Vec::as_slice) {
+        Some([t]) if valid(t) => t.as_str(),
+        _ => "",
+    };
+    let refs = a
+        .iter()
+        .filter(|(k, _)| sbo.is_empty() || k.as_str() != "sbo")
+        .flat_map(|(k, vs)| vs.iter().map(move |v| (k.as_str(), v.as_str())))
+        .collect();
+    (sbo, refs)
+}
+
+/// Global parameters for flux bounds and constraint terms. Common bounds
+/// share a parameter, as in cobrapy; others get their own.
+struct Params {
+    /// `(id, value, sboTerm)`
+    list: Vec<(String, f64, &'static str)>,
+    /// `(value, id)` of the shared ones
+    shared: Vec<(f64, String)>,
+    /// every SId in the file
+    used: HashSet<String>,
+}
+
+impl Params {
+    /// `base`, or `base_2`, `base_3`, ... if taken.
+    fn fresh(&mut self, base: String) -> String {
+        let mut id = base.clone();
+        let mut n = 1;
+        while self.used.contains(&id) {
+            n += 1;
+            id = format!("{base}_{n}");
+        }
+        self.used.insert(id.clone());
+        id
+    }
+
+    fn add(&mut self, base: &str, value: f64, sbo: &'static str) -> String {
+        let id = self.fresh(base.into());
+        self.list.push((id.clone(), value, sbo));
+        id
+    }
+
+    /// A shared parameter (default flux bound) for `value`.
+    fn add_shared(&mut self, base: &str, value: f64) -> String {
+        let id = self.add(base, value, "SBO:0000626");
+        self.shared.push((value, id.clone()));
+        id
+    }
+
+    /// A bound: the shared parameter for `value` if there is one (infinite
+    /// values get one), else a new parameter.
+    fn bound(&mut self, value: f64, base: &str) -> String {
+        if let Some((_, id)) = self.shared.iter().find(|(v, _)| *v == value) {
+            return id.clone();
+        }
+        match value {
+            f64::INFINITY => self.add_shared("cobra_plus_inf", value),
+            f64::NEG_INFINITY => self.add_shared("cobra_minus_inf", value),
+            _ => self.add(base, value, "SBO:0000625"),
+        }
+    }
+}
+
+/// Writes a model as SBML Level 3 Version 1 with fbc version 2, as cobrapy
+/// and BiGG do (fbc version 3 if the model has [`crate::Constraint`]s,
+/// which are written as user-defined constraints).
+///
+/// Ids get the `M_`, `R_` and `G_` prefixes and `__NN__` escapes (see
+/// [`SbmlOptions`]), so they read back unchanged. Subsystems are written as
+/// `groups` package partonomies, annotations as identifiers.org URIs and the
+/// `"sbo"` annotation as `sboTerm`. Species compartments missing from
+/// [`Model::compartments`] are added to the file's compartments.
+pub fn to_string(model: &Model) -> Result<String, Error> {
+    let met_ids: Vec<String> = model.metabolites.iter().map(|m| sid("M_", &m.id)).collect();
+    let rxn_ids: Vec<String> = model.reactions.iter().map(|r| sid("R_", &r.id)).collect();
+    let gene_ids: Vec<String> = model.genes.iter().map(|g| sid("G_", &g.id)).collect();
+    let constraint_ids: Vec<String> = model.constraints.iter().map(|c| sid("", &c.id)).collect();
+    let model_id = if model.id.is_empty() { String::new() } else { sid("", &model.id) };
+    let mut compartments: Vec<(&str, &str)> = model.compartments.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    for m in &model.metabolites {
+        if !m.compartment.is_empty() && !compartments.iter().any(|c| c.0 == m.compartment) {
+            compartments.push((&m.compartment, ""));
+        }
+    }
+
+    let mut params = Params { list: Vec::new(), shared: Vec::new(), used: HashSet::new() };
+    params.used.extend(met_ids.iter().chain(&rxn_ids).chain(&gene_ids).chain(&constraint_ids).cloned());
+    params.used.extend(compartments.iter().map(|c| sid("", c.0)));
+    params.used.extend([model_id.clone(), UNITS.to_string()]);
+    for (id, value) in [("cobra_default_lb", -1000.0), ("cobra_default_ub", 1000.0), ("cobra_0_bound", 0.0)] {
+        params.add_shared(id, value);
+    }
+    let bounds: Vec<(String, String)> = model
+        .reactions
+        .iter()
+        .zip(&rxn_ids)
+        .map(|(r, id)| {
+            (params.bound(r.lower_bound, &format!("{id}_lower_bound")), params.bound(r.upper_bound, &format!("{id}_upper_bound")))
+        })
+        .collect();
+    // (lower, upper, coefficients)
+    let constraint_params: Vec<(String, String, Vec<String>)> = model
+        .constraints
+        .iter()
+        .zip(&constraint_ids)
+        .map(|(c, id)| {
+            let lower = params.bound(c.lower_bound, &format!("{id}_lower_bound"));
+            let upper = params.bound(c.upper_bound, &format!("{id}_upper_bound"));
+            let coefficients = c.reactions.iter().map(|&(j, a)| params.add(&format!("{id}_{}", rxn_ids[j]), a, "")).collect();
+            (lower, upper, coefficients)
+        })
+        .collect();
+    let objective_id = params.fresh("obj".into());
+    let mut subsystems: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (j, r) in model.reactions.iter().enumerate() {
+        if r.subsystem.is_empty() {
+            continue;
+        }
+        match subsystems.iter_mut().find(|(s, _)| *s == r.subsystem) {
+            Some((_, members)) => members.push(j),
+            None => subsystems.push((&r.subsystem, vec![j])),
+        }
+    }
+    let group_ids: Vec<String> = (1..=subsystems.len()).map(|n| params.fresh(format!("g{n}"))).collect();
+
+    let constraints = !model.constraints.is_empty();
+    let groups = !subsystems.is_empty();
+    let mut x = Xml { out: String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"), depth: 0 };
+    x.start(
+        "sbml",
+        &[
+            ("xmlns", CORE_NS),
+            ("xmlns:fbc", if constraints { FBC_V3_NS } else { FBC_V2_NS }),
+            ("xmlns:groups", if groups { GROUPS_NS } else { "" }),
+            ("level", "3"),
+            ("version", "1"),
+            ("fbc:required", "false"),
+            ("groups:required", if groups { "false" } else { "" }),
+        ],
+    );
+    x.start("model", &[("id", &model_id), ("name", &model.name), ("fbc:strict", "true")]);
+
+    x.start("listOfUnitDefinitions", &[]);
+    x.start("unitDefinition", &[("id", UNITS)]);
+    x.start("listOfUnits", &[]);
+    for (kind, scale, multiplier, exponent) in [("mole", "-3", "1", "1"), ("gram", "0", "1", "-1"), ("second", "0", "3600", "-1")]
+    {
+        x.empty("unit", &[("kind", kind), ("exponent", exponent), ("scale", scale), ("multiplier", multiplier)]);
+    }
+    x.end("listOfUnits");
+    x.end("unitDefinition");
+    x.end("listOfUnitDefinitions");
+
+    if !compartments.is_empty() {
+        x.start("listOfCompartments", &[]);
+        for (id, name) in &compartments {
+            x.empty("compartment", &[("id", &sid("", id)), ("name", name), ("constant", "true")]);
+        }
+        x.end("listOfCompartments");
+    }
+
+    if !model.metabolites.is_empty() {
+        x.start("listOfSpecies", &[]);
+        for (m, id) in model.metabolites.iter().zip(&met_ids) {
+            let (sbo, refs) = split_annotation(&m.annotation);
+            let charge = m.charge.map(|c| c.to_string()).unwrap_or_default();
+            let compartment = if m.compartment.is_empty() { String::new() } else { sid("", &m.compartment) };
+            let attrs = [
+                ("id", id.as_str()),
+                ("metaid", if refs.is_empty() { "" } else { id }),
+                ("sboTerm", sbo),
+                ("name", &m.name),
+                ("compartment", &compartment),
+                ("hasOnlySubstanceUnits", "false"),
+                ("boundaryCondition", "false"),
+                ("constant", "false"),
+                ("fbc:charge", &charge),
+                ("fbc:chemicalFormula", m.formula.as_deref().unwrap_or_default()),
+            ];
+            x.open("species", &attrs, !refs.is_empty());
+            if !refs.is_empty() {
+                x.annotation(id, &refs);
+                x.end("species");
+            }
+        }
+        x.end("listOfSpecies");
+    }
+
+    x.start("listOfParameters", &[]);
+    for (id, value, sbo) in &params.list {
+        x.empty("parameter", &[("id", id), ("sboTerm", sbo), ("value", &num(*value)), ("units", UNITS), ("constant", "true")]);
+    }
+    x.end("listOfParameters");
+
+    if !model.reactions.is_empty() {
+        x.start("listOfReactions", &[]);
+        for (j, r) in model.reactions.iter().enumerate() {
+            let id = &rxn_ids[j];
+            let (sbo, refs) = split_annotation(&r.annotation);
+            let attrs = [
+                ("id", id.as_str()),
+                ("metaid", if refs.is_empty() { "" } else { id }),
+                ("sboTerm", sbo),
+                ("name", &r.name),
+                ("reversible", if r.lower_bound < 0.0 { "true" } else { "false" }),
+                ("fast", "false"),
+                ("fbc:lowerFluxBound", &bounds[j].0),
+                ("fbc:upperFluxBound", &bounds[j].1),
+            ];
+            let children = !refs.is_empty() || !r.metabolites.is_empty() || r.gpr.is_some();
+            x.open("reaction", &attrs, children);
+            if !children {
+                continue;
+            }
+            if !refs.is_empty() {
+                x.annotation(id, &refs);
+            }
+            for (list, sign) in [("listOfReactants", -1.0), ("listOfProducts", 1.0)] {
+                let side: Vec<_> = r.metabolites.iter().filter(|(_, c)| c * sign > 0.0).collect();
+                if side.is_empty() {
+                    continue;
+                }
+                x.start(list, &[]);
+                for &&(i, c) in &side {
+                    x.empty(
+                        "speciesReference",
+                        &[("species", &met_ids[i]), ("stoichiometry", &num(c.abs())), ("constant", "true")],
+                    );
+                }
+                x.end(list);
+            }
+            if let Some(gpr) = &r.gpr {
+                x.start("fbc:geneProductAssociation", &[]);
+                write_gpr(&mut x, gpr, &gene_ids);
+                x.end("fbc:geneProductAssociation");
+            }
+            x.end("reaction");
+        }
+        x.end("listOfReactions");
+    }
+
+    // an objective needs at least one term, so a model without one has none
+    let terms: Vec<usize> = (0..model.reactions.len()).filter(|&j| model.reactions[j].objective_coefficient != 0.0).collect();
+    if !terms.is_empty() {
+        x.start("fbc:listOfObjectives", &[("fbc:activeObjective", &objective_id)]);
+        let kind = if model.maximize { "maximize" } else { "minimize" };
+        x.start("fbc:objective", &[("fbc:id", &objective_id), ("fbc:type", kind)]);
+        x.start("fbc:listOfFluxObjectives", &[]);
+        for j in terms {
+            let c = num(model.reactions[j].objective_coefficient);
+            // required in fbc v3
+            let v3 = if constraints { "linear" } else { "" };
+            x.empty("fbc:fluxObjective", &[("fbc:reaction", &rxn_ids[j]), ("fbc:coefficient", &c), ("fbc:variableType", v3)]);
+        }
+        x.end("fbc:listOfFluxObjectives");
+        x.end("fbc:objective");
+        x.end("fbc:listOfObjectives");
+    }
+
+    if !model.genes.is_empty() {
+        x.start("fbc:listOfGeneProducts", &[]);
+        for (g, id) in model.genes.iter().zip(&gene_ids) {
+            let (sbo, refs) = split_annotation(&g.annotation);
+            let attrs = [
+                ("fbc:id", id.as_str()),
+                ("metaid", if refs.is_empty() { "" } else { id }),
+                ("sboTerm", sbo),
+                ("fbc:name", &g.name),
+                ("fbc:label", &g.id),
+            ];
+            x.open("fbc:geneProduct", &attrs, !refs.is_empty());
+            if !refs.is_empty() {
+                x.annotation(id, &refs);
+                x.end("fbc:geneProduct");
+            }
+        }
+        x.end("fbc:listOfGeneProducts");
+    }
+
+    if constraints {
+        x.start("fbc:listOfUserDefinedConstraints", &[]);
+        for (k, c) in model.constraints.iter().enumerate() {
+            let (lower, upper, coefficients) = &constraint_params[k];
+            let attrs = [
+                ("fbc:id", constraint_ids[k].as_str()),
+                ("fbc:name", &c.name),
+                ("fbc:lowerBound", lower),
+                ("fbc:upperBound", upper),
+            ];
+            x.open("fbc:userDefinedConstraint", &attrs, !c.reactions.is_empty());
+            if c.reactions.is_empty() {
+                continue;
+            }
+            x.start("fbc:listOfUserDefinedConstraintComponents", &[]);
+            for (&(j, _), coefficient) in c.reactions.iter().zip(coefficients) {
+                x.empty(
+                    "fbc:userDefinedConstraintComponent",
+                    &[("fbc:coefficient", coefficient), ("fbc:variable", &rxn_ids[j]), ("fbc:variableType", "linear")],
+                );
+            }
+            x.end("fbc:listOfUserDefinedConstraintComponents");
+            x.end("fbc:userDefinedConstraint");
+        }
+        x.end("fbc:listOfUserDefinedConstraints");
+    }
+
+    if groups {
+        x.start("groups:listOfGroups", &[]);
+        for ((name, members), id) in subsystems.iter().zip(&group_ids) {
+            x.start("groups:group", &[("groups:id", id), ("groups:name", name), ("groups:kind", "partonomy")]);
+            x.start("groups:listOfMembers", &[]);
+            for &j in members {
+                x.empty("groups:member", &[("groups:idRef", &rxn_ids[j])]);
+            }
+            x.end("groups:listOfMembers");
+            x.end("groups:group");
+        }
+        x.end("groups:listOfGroups");
+    }
+
+    x.end("model");
+    x.end("sbml");
+    Ok(x.out)
+}
+
+fn write_gpr(x: &mut Xml, gpr: &Gpr, gene_ids: &[String]) {
+    match gpr {
+        Gpr::Gene(g) => x.empty("fbc:geneProductRef", &[("fbc:geneProduct", &gene_ids[*g])]),
+        Gpr::And(xs) | Gpr::Or(xs) => {
+            let name = if matches!(gpr, Gpr::And(_)) { "fbc:and" } else { "fbc:or" };
+            x.start(name, &[]);
+            for g in xs {
+                write_gpr(x, g, gene_ids);
+            }
+            x.end(name);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,5 +1145,26 @@ mod tests {
         assert_eq!(miriam("https://identifiers.org/kegg.compound/C00031"), Some(("kegg.compound".into(), "C00031".into())));
         assert_eq!(miriam("http://identifiers.org/CHEBI:4167"), Some(("CHEBI".into(), "4167".into())));
         assert_eq!(miriam("urn:miriam:obo.chebi:CHEBI%3A4167"), Some(("obo.chebi".into(), "CHEBI:4167".into())));
+    }
+
+    #[test]
+    fn id_encoding() {
+        assert_eq!(sid("M_", "glc__D_e"), "M_glc__D_e");
+        assert_eq!(sid("R_", "EX_glc(e)"), "R_EX_glc__40__e__41__");
+        assert_eq!(sid("", "3pg"), "__51__pg");
+        assert_eq!(sid("", "c"), "c");
+        for id in ["glc__D_e", "EX_glc(e)", "a_(", "x__65__y", "_", "__", "a__1", "ü-ö", "3pg", "a b.c", "1__2__3", "__9"] {
+            for prefix in ["", "M_"] {
+                let s = sid(prefix, id);
+                let first = s.chars().next().unwrap();
+                assert!(first.is_ascii_alphabetic() || first == '_', "{s}");
+                assert!(s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "{s}");
+                assert_eq!(decode(&s[prefix.len()..]), id, "{s}");
+            }
+        }
+        assert_eq!(num(f64::NEG_INFINITY), "-INF");
+        assert_eq!(num(-1000.0), "-1000");
+        assert_eq!(num(1e300).parse::<f64>().unwrap(), 1e300);
+        assert_eq!(esc("a<&>\"'\n"), "a&lt;&amp;&gt;&quot;&apos;&#10;");
     }
 }

@@ -66,7 +66,8 @@ toy.maximize("export")?;
   - Rules are `gpr::Gpr` trees over gene indices.
 - **`io`:**
   - COBRA JSON, read and write, keeping the file's order. Constraints are an extension: a top-level `constraints` list, omitted when empty.
-  - SBML read: L2 COBRA notes, plus L3 fbc v1, v2 and v3 (bounds, `geneProductAssociation`, objectives, user-defined constraints).
+  - SBML read: L2 COBRA notes, plus L3 fbc v1, v2 and v3 (bounds, `geneProductAssociation`, objectives, user-defined constraints) and groups (subsystems).
+  - SBML write: L3V1 fbc v2 as cobrapy writes it (fbc v3 when the model has constraints), with groups, annotations and SBO terms; models round-trip.
   - SBML ids are cleaned up as cobrapy does (strip `R_`/`M_`/`G_`, decode `__NN__`). Ids that would collide keep their original form, with a warning.
 - **Analyses (methods of `Model`):**
   - `fba()` → `Solution`, indexable by id;
@@ -101,7 +102,6 @@ Priorities from `book/src/design/capabilities.md`:
    - Loop removal (CycleFreeFlux, LP).
    - QC core: mass/charge balance, blocked/dead-end/orphan, stoichiometric consistency (LP), energy-generating cycles, biomass 1 g/mmol and precursor production, duplicate reactions.
    - GIMME.
-   - SBML groups and SBML writing.
    - Migrate eflux-rs. Its legacy flags (coefficient assignment, `reversible` attribute over bounds, `findExcRxns` exchange detection) stay in eflux-rs.
 2. **Should:**
    - Analyses: ll-FBA (MILP), linear MOMA, ROOM, geometric FBA, phase planes, minimal medium, FASTCORE/fastcc, gap-filling, OptGP/ACHR sampling.

@@ -13,7 +13,7 @@ fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 | `fluxome pfba MODEL` | [parsimonious FBA](guide/pfba-fva.md#parsimonious-fba) (`--fraction`, `--all`) |
 | `fluxome fva MODEL [REACTION...]` | [flux ranges](guide/pfba-fva.md#flux-variability-analysis) of the given reactions, or all (`--fraction`) |
 | `fluxome delete MODEL [ID...]` | [gene deletions](guide/deletions.md), or reaction deletions with `--reactions`; every pair of the ids with `--pairs`; only the lethal ones with `--lethal` (below `--threshold`, default 0.01) |
-| `fluxome convert MODEL OUT.json` | write the model as COBRA JSON |
+| `fluxome convert MODEL OUT` | write the model as COBRA JSON (`.json`) or SBML (`.xml`, `.sbml`) |
 
 Options for every command:
 
@@ -106,4 +106,5 @@ Converting SBML to JSON, for tools that read JSON or to see the model as fluxome
 
 ```sh
 fluxome convert model.xml model.json
+fluxome convert model.json model.xml     # SBML Level 3 with fbc, as cobrapy writes it
 ```
