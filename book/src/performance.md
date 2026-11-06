@@ -15,6 +15,9 @@ fluxome is built to make the analyses that solve thousands of LPs cheap: FVA, de
 | Production envelope, 20 points | iML1515 | 0.24 s | 3.2 s | 13× |
 | Phenotype phase plane, 20 × 20 | iML1515 | 0.62 s | 81 s | 130× |
 | Minimal medium, fewest components (MILP) | iML1515 | 1.1 s | 2.7 s | 2.4× |
+| Loopless FVA, every reaction | iML1515 | 16 s | fails (bound error) | |
+| Loopless FVA, every reaction | e_coli_core | 0.2 s | 0.5 s | 2.5× |
+| FASTCC (consistent reactions) | iML1515 | 4 s | — | |
 | All quality checks (`fluxome check`) | iML1515 | 3.4 s | — | |
 
 cobrapy's times are for one process, its fastest setting on these models: its worker pool costs more to start than it saves. fluxome uses every core. The Python column means fluxome called from Python through its [bindings](python.md); the Rust API and the command line are at least as fast.
@@ -28,6 +31,10 @@ Most of the gain isn't raw solver speed but solving fewer and easier LPs.
   - **FVA:** a reaction that any solution so far has at a bound has that bound as its minimum or maximum, so the LP is skipped.
   - **Single deletions:** a deletion that only removes reactions without flux in the parsimonious wild type keeps the optimum, so no LP is solved. On iML1515, that leaves 301 of 1,516 genes to solve.
   - **Double deletions:** a pair whose reactions a single mutant's solution already avoids gets that mutant's optimum. If either single deletion is infeasible, so is the pair.
+- **Exact loopless FVA without a MILP per reaction.**
+  - First, one FVA of the closed network finds the 72 reactions of iML1515 that can be part of a cycle.
+  - Every extreme of the plain LP is checked with CycleFreeFlux; only the 72 extremes that cycles reach are re-solved as MILPs.
+  - Those MILPs carry the loop law for the cyclic reactions alone.
 - **Solving in a good order.** FVA runs all minimizations, then all maximizations. Consecutive LPs are then close to each other, which needs 2–3× fewer simplex iterations than alternating the minimum and maximum of each reaction.
 - **Parallelism without oversubscription.** Scans are split into contiguous chunks, one LP copy per thread, and each solve uses a single thread.
 - **No per-solve overhead.** The LP is built once from the model, in about 1 ms for iML1515. There is no modeling layer between the analyses and the solver.
