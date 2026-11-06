@@ -40,6 +40,7 @@ pub struct Imat<'a> {
     and: Combine,
     or: Combine,
     solver: Option<Solver>,
+    time_limit: Option<std::time::Duration>,
 }
 
 /// The result of [`Model::imat`]. Index it by reaction id or index for
@@ -74,7 +75,17 @@ impl Model {
     /// lowly expressed ones carry none. A MILP:
     /// `model.imat(&expr).low(l).high(h).epsilon(1.0).run()?`.
     pub fn imat<'a>(&'a self, expression: &'a Expression) -> Imat<'a> {
-        Imat { model: self, expression, low: None, high: None, epsilon: 1.0, and: f64::min, or: sum, solver: None }
+        Imat {
+            model: self,
+            expression,
+            low: None,
+            high: None,
+            epsilon: 1.0,
+            and: f64::min,
+            or: sum,
+            solver: None,
+            time_limit: None,
+        }
     }
 }
 
@@ -113,6 +124,13 @@ impl Imat<'_> {
         self
     }
 
+    /// Stop the MILP after `limit` and use the best solution found;
+    /// `result.solution.optimal` then says whether it was proven optimal.
+    pub fn time_limit(mut self, limit: std::time::Duration) -> Self {
+        self.time_limit = Some(limit);
+        self
+    }
+
     pub fn run(self) -> Result<ImatResult, Error> {
         let model = self.model;
         let values = self.expression.reaction_values(model, self.and, self.or);
@@ -135,6 +153,28 @@ impl Imat<'_> {
             return Err(Error::Model(format!("iMAT's epsilon {eps} is not positive")));
         }
         let mut p = problem_for(model, self.solver)?;
+        // Big-M rows are only as strong as the bounds in them, and model
+        // bounds (often +-1000) are far looser than what the network can
+        // carry. One FVA over the whole feasible space gives each data
+        // reaction's real range; using it as bounds and big-M makes the
+        // MILP's relaxation much tighter, which helps every solver.
+        let data: Vec<usize> =
+            values.iter().enumerate().filter(|(_, x)| x.is_some_and(|x| x >= high || x <= low)).map(|(j, _)| j).collect();
+        let mut reach: Vec<(f64, f64)> = model.reactions.iter().map(|r| (r.lower_bound, r.upper_bound)).collect();
+        if !data.is_empty() {
+            let mut fva = model.fva().fraction(0.0).reactions(data.iter().copied());
+            if let Some(s) = self.solver {
+                fva = fva.solver(s);
+            }
+            let ranges = fva.run()?;
+            for (&j, &(lo, hi)) in ranges.reactions.iter().zip(&ranges.ranges) {
+                let (lb, ub) = reach[j];
+                // a little slack, so rounding doesn't cut off the extremes
+                let (lo, hi) = (lo - 1e-9 * lo.abs().max(1.0), hi + 1e-9 * hi.abs().max(1.0));
+                reach[j] = (lb.max(lo).min(ub), ub.min(hi).max(lb));
+                p.set_column_bounds(j, reach[j].0, reach[j].1);
+            }
+        }
         let big = |b: f64| b.clamp(-1e6, 1e6);
         // (reaction, its indicator columns)
         let mut highs: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -148,7 +188,7 @@ impl Imat<'_> {
         };
         for (j, x) in values.iter().enumerate() {
             let Some(x) = *x else { continue };
-            let (lb, ub) = (big(model.reactions[j].lower_bound), big(model.reactions[j].upper_bound));
+            let (lb, ub) = (big(reach[j].0), big(reach[j].1));
             if x >= high {
                 let mut ys = Vec::new();
                 if ub >= eps {
@@ -174,6 +214,10 @@ impl Imat<'_> {
             }
         }
         p.set_column_objective(&objective, true);
+        if let Some(limit) = self.time_limit {
+            p.set_time_limit(limit);
+            p.keep_incumbent(true);
+        }
         let mut solution = p.solve()?;
         solution.objective = model_objective(model, &solution.fluxes);
         let id = |j: usize| model.reactions[j].id.clone();

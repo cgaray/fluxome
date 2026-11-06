@@ -388,6 +388,9 @@ enum Command {
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
         all: bool,
+        /// Stop after this many seconds and report the best solution found.
+        #[arg(long, value_name = "SECONDS")]
+        time_limit: Option<f64>,
     },
     /// Write the model as COBRA JSON, SBML or a MATLAB file, by the output extension.
     Convert {
@@ -1284,7 +1287,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 .collect();
             out.fluxes(&m, &r.solution, *all, &Report { fields, labels, column: None, coverage: Some(coverage) })?;
         }
-        Command::Imat { input, expression, low, high, epsilon, all } => {
+        Command::Imat { input, expression, low, high, epsilon, all, time_limit } => {
             let m = read(input, err)?;
             let (expr, coverage) = read_expression(&m, expression, err)?;
             let mut fields = Vec::new();
@@ -1295,11 +1298,15 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             if let Some(h) = high {
                 imat = imat.high(*h);
             }
+            if let Some(t) = time_limit {
+                imat = imat.time_limit(std::time::Duration::from_secs_f64(*t));
+            }
             let r = imat.run()?;
             fields.extend([
                 ("low", json!(r.thresholds.0)),
                 ("high", json!(r.thresholds.1)),
                 ("score", json!(r.score())),
+                ("optimal", json!(r.solution.optimal)),
                 ("high_active", json!(format!("{} of {}", r.active.len(), r.high.len()))),
                 ("low_inactive", json!(format!("{} of {}", r.inactive.len(), r.low.len()))),
             ]);

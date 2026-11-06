@@ -63,7 +63,12 @@ iMAT (Shlomi et al. 2008; Zur et al. 2010) calls reactions with values of at lea
 
 The `ImatResult` has the `solution` and the reactions it called `high` and `low`. Of those, `active` lists the highly expressed reactions that carry flux and `inactive` the lowly expressed ones that carry none. `score()` is their total, the number of calls the fluxes agree with. iMAT doesn't optimize the model's objective. To require growth, set a lower bound on the biomass reaction first.
 
-E-Flux and GIMME are single LPs and take milliseconds, even at genome scale. iMAT is harder. With synthetic expression, feasible solves it on `e_coli_core` in about 0.1 s. On iML1515, with 1,165 calls, HiGHS takes about a minute, and feasible doesn't finish in 10 minutes. For genome-scale iMAT use HiGHS (`.solver(Solver::Highs)`, see [Solvers](solvers.md)). `cargo run --release --features highs --example expression_bench -- MODEL` times all three.
+E-Flux and GIMME are single LPs and take milliseconds, even at genome scale. iMAT is a MILP and much harder.
+- **Tighter bounds first:** before building the MILP, one FVA over the whole feasible space finds each expressed reaction's real flux range. The big-M rows use that range instead of the model's ±1000 bounds, which makes the relaxation much tighter.
+- **Timings:** with synthetic expression, feasible solves `e_coli_core` in about 0.1 s. On iML1515, with 1,165 calls, HiGHS takes about 35 s.
+- **Large models:** for genome-scale iMAT, use HiGHS (`.solver(Solver::Highs)`, see [Solvers](solvers.md)), or set a time limit. `.time_limit(Duration::from_secs(60))` (`--time-limit 60`) stops the search and keeps the best solution found; `result.solution.optimal` says whether it was proven optimal.
+
+`cargo run --release --features highs --example expression_bench -- MODEL` times all three methods.
 
 ## Command line
 

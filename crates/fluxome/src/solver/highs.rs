@@ -25,6 +25,7 @@ struct Mirror {
     maximize: bool,
     threads: usize,
     time_limit: Option<Duration>,
+    keep_incumbent: bool,
     /// Column and row statuses after the last optimal solve.
     basis: Option<(Vec<HighsInt>, Vec<HighsInt>)>,
 }
@@ -65,6 +66,7 @@ impl HighsLp {
             maximize: true,
             threads: 0,
             time_limit: None,
+            keep_incumbent: false,
             basis: None,
         };
         let mut lp = HighsLp { ptr: unsafe { Highs_create() }, mirror };
@@ -106,6 +108,15 @@ impl HighsLp {
         if status == STATUS_ERROR { Err(bad()) } else { Ok(()) }
     }
 
+    /// Whether HiGHS holds a feasible primal solution.
+    fn has_feasible_solution(&self) -> bool {
+        let name = CString::new("primal_solution_status").expect("no NUL");
+        let mut status: HighsInt = 0;
+        // SAFETY: valid instance, NUL-terminated name, and an out pointer.
+        unsafe { Highs_getIntInfoValue(self.ptr, name.as_ptr(), &mut status) };
+        status == SOLUTION_STATUS_FEASIBLE
+    }
+
     fn configure(&mut self) {
         let _ = self.set_option("output_flag", "false");
         let limit = self.mirror.time_limit.map_or(f64::INFINITY, |d| d.as_secs_f64());
@@ -127,6 +138,7 @@ impl LpSolver for HighsLp {
         let m = &self.mirror;
         lp.mirror.time_limit = m.time_limit;
         lp.mirror.threads = m.threads;
+        lp.mirror.keep_incumbent = m.keep_incumbent;
         lp.configure();
         for j in 0..m.cost.len() {
             lp.add_column(m.lower[j], m.upper[j], m.cost[j]);
@@ -253,8 +265,14 @@ impl LpSolver for HighsLp {
             return Err(Error::Solver("HiGHS failed".into()));
         }
         let status = unsafe { Highs_getModelStatus(self.ptr) };
+        let mut optimal = true;
         match status {
             MODEL_STATUS_OPTIMAL => {}
+            MODEL_STATUS_REACHED_TIME_LIMIT | MODEL_STATUS_REACHED_ITERATION_LIMIT | MODEL_STATUS_REACHED_INTERRUPT
+                if mip && self.mirror.keep_incumbent && self.has_feasible_solution() =>
+            {
+                optimal = false;
+            }
             MODEL_STATUS_INFEASIBLE => return Err(not_optimal(Status::Infeasible)),
             MODEL_STATUS_UNBOUNDED => return Err(not_optimal(Status::Unbounded)),
             MODEL_STATUS_UNBOUNDED_OR_INFEASIBLE => {
@@ -287,6 +305,7 @@ impl LpSolver for HighsLp {
             row_duals: (!mip).then_some(y),
             reduced_costs: (!mip).then_some(dj),
             iterations,
+            optimal,
         })
     }
 
@@ -305,6 +324,10 @@ impl LpSolver for HighsLp {
     fn set_time_limit(&mut self, limit: Option<Duration>) {
         self.mirror.time_limit = limit;
         self.configure();
+    }
+
+    fn set_keep_incumbent(&mut self, keep: bool) {
+        self.mirror.keep_incumbent = keep;
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

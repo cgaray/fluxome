@@ -74,6 +74,10 @@ pub struct Solution {
     pub values: Vec<f64>,
     /// Simplex iterations used.
     pub iterations: u64,
+    /// Whether this is a proven optimum. Only a MILP stopped at its time
+    /// limit with [`FluxProblem::keep_incumbent`] gives `false`: the best
+    /// solution found by then.
+    pub optimal: bool,
     shadow_prices: Option<Vec<f64>>,
     constraint_duals: Option<Vec<f64>>,
     reduced_costs: Option<Vec<f64>>,
@@ -254,6 +258,12 @@ impl FluxProblem {
         self.lp.set_time_limit(limit.into());
     }
 
+    /// With a time limit, lets a MILP stopped at the limit return its best
+    /// solution (with [`Solution::optimal`] false) instead of an error.
+    pub fn keep_incumbent(&mut self, keep: bool) {
+        self.lp.set_keep_incumbent(keep);
+    }
+
     /// Forgets the warm-start basis, so the next solve starts cold.
     pub fn clear_basis(&mut self) {
         self.lp.clear_basis();
@@ -350,6 +360,7 @@ impl FluxProblem {
             constraint_duals: sol.row_duals.as_ref().map(|y| y[m..m + k].to_vec()),
             reduced_costs: sol.reduced_costs.map(|d| d[..n].to_vec()),
             iterations: sol.iterations,
+            optimal: sol.optimal,
             values: sol.values,
             names: self.names.clone(),
         })

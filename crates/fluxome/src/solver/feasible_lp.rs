@@ -24,6 +24,7 @@ pub struct FeasibleLp {
     lp: feasible::Model,
     basis: Option<Basis>,
     options: Options,
+    keep_incumbent: bool,
 }
 
 impl Default for FeasibleLp {
@@ -34,7 +35,7 @@ impl Default for FeasibleLp {
 
 impl FeasibleLp {
     pub fn new() -> FeasibleLp {
-        FeasibleLp { lp: feasible::Model::new(Sense::Maximize), basis: None, options: Options::default() }
+        FeasibleLp { lp: feasible::Model::new(Sense::Maximize), basis: None, options: Options::default(), keep_incumbent: false }
     }
 
     /// feasible's solver options; `warm_start` is managed by the backend.
@@ -132,10 +133,11 @@ impl LpSolver for FeasibleLp {
             r => r,
         }
         .map_err(|e| Error::Solver(e.to_string()))?;
-        let sol = match outcome {
-            Outcome::Optimal(sol) => sol,
+        let (sol, optimal) = match outcome {
+            Outcome::Optimal(sol) => (sol, true),
             Outcome::Infeasible => return Err(not_optimal(Status::Infeasible)),
             Outcome::Unbounded => return Err(not_optimal(Status::Unbounded)),
+            Outcome::Stopped { best: Some(sol), .. } if self.keep_incumbent && self.lp.has_integers() => (sol, false),
             Outcome::Stopped { .. } => return Err(not_optimal(Status::Stopped)),
         };
         let mip = self.lp.has_integers();
@@ -148,6 +150,7 @@ impl LpSolver for FeasibleLp {
             row_duals: if mip { None } else { self.lp.constrs().map(|c| sol.dual(c)).collect() },
             reduced_costs: if mip { None } else { self.lp.vars().map(|v| sol.reduced_cost(v)).collect() },
             iterations: sol.stats().iterations,
+            optimal,
         })
     }
 
@@ -164,6 +167,10 @@ impl LpSolver for FeasibleLp {
 
     fn set_time_limit(&mut self, limit: Option<Duration>) {
         self.options.time_limit = limit;
+    }
+
+    fn set_keep_incumbent(&mut self, keep: bool) {
+        self.keep_incumbent = keep;
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

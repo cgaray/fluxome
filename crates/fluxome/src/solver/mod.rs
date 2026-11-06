@@ -114,7 +114,7 @@ pub fn default_solver() -> Solver {
 }
 
 /// The result of an optimal LP solve.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct LpSolution {
     pub objective: f64,
     /// Column values.
@@ -125,6 +125,9 @@ pub struct LpSolution {
     /// Column reduced costs, with the same convention as `row_duals`.
     pub reduced_costs: Option<Vec<f64>>,
     pub iterations: u64,
+    /// Whether the solution is proven optimal. Only a MILP stopped at a
+    /// limit with [`LpSolver::set_keep_incumbent`] returns `false`.
+    pub optimal: bool,
 }
 
 /// An LP solver as fluxome uses it: an LP over columns and rows that can be
@@ -171,6 +174,10 @@ pub trait LpSolver: Send + Sync + fmt::Debug {
     /// Threads one solve may use; 0 lets the solver decide.
     fn set_threads(&mut self, threads: usize);
     fn set_time_limit(&mut self, limit: Option<Duration>);
+    /// When a MILP stops at a limit with a feasible solution, return that
+    /// solution (marked not optimal) instead of an error. Backends without
+    /// incumbents can ignore this.
+    fn set_keep_incumbent(&mut self, _keep: bool) {}
 
     /// For backend-specific settings; see [`crate::FluxProblem::backend_mut`].
     fn as_any_mut(&mut self) -> &mut dyn Any;
