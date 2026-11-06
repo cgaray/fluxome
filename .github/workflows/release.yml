@@ -32,10 +32,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
@@ -65,10 +65,10 @@ jobs:
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
@@ -98,7 +98,7 @@ jobs:
             cp target/${{ matrix.target }}/release/fluxome "$dir/"
             tar -czf "dist/$dir.tar.gz" "$dir"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: archive-${{ matrix.target }}
           path: fluxome/dist/*
@@ -112,7 +112,7 @@ jobs:
       run:
         working-directory: dist
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -129,10 +129,10 @@ jobs:
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
