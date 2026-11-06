@@ -181,6 +181,26 @@ enum Command {
         #[arg(long)]
         exchanges: bool,
     },
+    /// Dynamic FBA of a batch culture: biomass and concentrations over time.
+    Dfba {
+        #[command(flatten)]
+        input: Input,
+        /// Initial biomass (gDW/L).
+        #[arg(long, default_value_t = 0.01)]
+        biomass: f64,
+        /// A tracked metabolite by its exchange and initial concentration (mmol/L), e.g. `EX_glc__D_e=15`.
+        #[arg(long = "metabolite", value_name = "EXCHANGE=MM", required = true)]
+        metabolites: Vec<String>,
+        /// Michaelis-Menten uptake, e.g. `EX_glc__D_e=10:0.015` (vmax mmol/gDW/h : Km mM).
+        #[arg(long = "uptake", value_name = "EXCHANGE=VMAX:KM")]
+        uptakes: Vec<String>,
+        /// Time step (h).
+        #[arg(long, default_value_t = 0.1)]
+        step: f64,
+        /// End time (h).
+        #[arg(long, default_value_t = 10.0)]
+        until: f64,
+    },
     /// Write the model as COBRA JSON or SBML, by the output extension.
     Convert {
         #[command(flatten)]
@@ -361,6 +381,52 @@ impl<W: Write> Out<W> {
                 }
                 let medium = if uptakes.is_empty() { "nothing can be taken up".into() } else { uptakes.join(" · ") };
                 write!(self.w, "{}", fields(s, &[("objective", objective_text(m)), ("medium", medium)]))
+            }
+        }
+    }
+
+    fn dfba(&mut self, run: &fluxome::analysis::dfba::DfbaRun) -> std::io::Result<()> {
+        match self.format {
+            Format::Json => {
+                let points: Vec<Value> = run
+                    .points
+                    .iter()
+                    .map(|p| {
+                        let conc: Map<String, Value> =
+                            run.exchanges.iter().zip(&p.concentrations).map(|(e, c)| (e.clone(), json!(c))).collect();
+                        json!({"time": p.time, "biomass": p.biomass, "growth": if p.growth.is_nan() { Value::Null } else { json!(p.growth) }, "concentrations": conc})
+                    })
+                    .collect();
+                writeln!(self.w, "{}", json!({"points": points}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "time\tbiomass\tgrowth\t{}", run.exchanges.join("\t"))?;
+                for p in &run.points {
+                    let conc: Vec<String> = p.concentrations.iter().map(|c| c.to_string()).collect();
+                    writeln!(self.w, "{}\t{}\t{}\t{}", p.time, p.biomass, p.growth, conc.join("\t"))?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                let mut header = vec![("time (h)", Align::Right), ("biomass", Align::Right), ("growth", Align::Right)];
+                header.extend(run.exchanges.iter().map(|e| (e.as_str(), Align::Right)));
+                let mut t = Table::new(&header);
+                // about 20 rows, always with the last
+                let every = run.points.len().div_ceil(20).max(1);
+                for (i, p) in run.points.iter().enumerate() {
+                    if i % every != 0 && i + 1 != run.points.len() {
+                        continue;
+                    }
+                    let mut row = vec![
+                        format!("{:.2}", p.time),
+                        num(p.biomass),
+                        if p.growth.is_nan() { s.dim("-") } else { num(p.growth) },
+                    ];
+                    row.extend(p.concentrations.iter().map(|&c| num(c)));
+                    t.row(row);
+                }
+                write!(self.w, "{}", t.render(s))
             }
         }
     }
@@ -738,6 +804,24 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 }
             }
         }
+        Command::Dfba { input, biomass, metabolites, uptakes, step, until } => {
+            let m = read(input, err)?;
+            let mut sim = m.dfba().biomass(*biomass).step(*step).until(*until);
+            for s in metabolites {
+                let (id, c) = s.split_once('=').ok_or_else(|| format!("--metabolite {s:?}: expected EXCHANGE=MM"))?;
+                let c: f64 = c.parse().map_err(|_| format!("--metabolite {s:?}: bad concentration"))?;
+                sim = sim.metabolite(id, c);
+            }
+            for s in uptakes {
+                let parsed = s.split_once('=').and_then(|(id, k)| {
+                    let (v, km) = k.split_once(':')?;
+                    Some((id, v.parse::<f64>().ok()?, km.parse::<f64>().ok()?))
+                });
+                let (id, vmax, km) = parsed.ok_or_else(|| format!("--uptake {s:?}: expected EXCHANGE=VMAX:KM"))?;
+                sim = sim.uptake(id, vmax, km);
+            }
+            out.dfba(&sim.run()?)?;
+        }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write(&m, path)?;
@@ -801,6 +885,7 @@ fn main() -> ExitCode {
         | Command::Delete { input, .. }
         | Command::Check { input, .. }
         | Command::Gapfill { input, .. }
+        | Command::Dfba { input, .. }
         | Command::Sample { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
     };

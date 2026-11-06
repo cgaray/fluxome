@@ -9,6 +9,7 @@
 //! [`Model::sample`]: crate::Model::sample
 
 pub mod deletions;
+pub mod dfba;
 pub mod fba;
 pub mod fva;
 pub mod gapfill;

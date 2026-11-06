@@ -12,6 +12,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
 - Flux sampling (OptGP), parallel and reproducible.
 - The `fluxome` command.
+- Dynamic FBA of batch cultures.
 - Gap-filling (MILP, with alternatives).
 - Loop removal (CycleFreeFlux) and exchange summaries.
 - Linear MOMA and ROOM, alone and in deletion scans.
@@ -31,6 +32,6 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 | Expression data | iMAT; E-Flux2 and SPOT as linear variants |
 | Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |
-| Further out | dynamic FBA, thermodynamic FBA, strain design, community models |
+| Further out | thermodynamic FBA, strain design, community models |
 
 feasible has no quadratic programming, so methods that need it (MOMA, E-Flux2, SPOT, MICOM) use or are planned as linear reformulations. The survey lists each one's standard form and its linear alternative.
