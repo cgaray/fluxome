@@ -121,6 +121,15 @@ impl LpSolver for FeasibleLp {
             // a numerical failure from a warm start is retried cold
             Err(_) if warm.warm_start.is_some() => self.lp.solve(&self.options),
             r => r,
+        };
+        // and a cold one with other perturbations of the simplex path
+        let outcome = match outcome {
+            Err(_) => {
+                let mut other = self.options.clone();
+                other.seed = other.seed.wrapping_add(0x9e37_79b9);
+                self.lp.solve(&other)
+            }
+            r => r,
         }
         .map_err(|e| Error::Solver(e.to_string()))?;
         let sol = match outcome {
