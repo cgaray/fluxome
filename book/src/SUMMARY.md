@@ -23,6 +23,7 @@
 # How it works
 
 - [The flux-balance LP](how-it-works/lp.md)
+- [Performance](performance.md)
 
 # Development
 
