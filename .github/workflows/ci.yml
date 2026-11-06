@@ -187,3 +187,4 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: fluxome/Cargo.toml
+          arguments: --all-features
