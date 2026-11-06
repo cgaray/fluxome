@@ -60,7 +60,7 @@ jobs:
         with:
           workspaces: fluxome
       # only this workspace: `--all` would also check the feasible path dependency
-      - run: cargo fmt --check -p fluxome -p fluxome-cli
+      - run: cargo fmt --check -p fluxome -p fluxome-cli -p fluxome-py
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - name: docs (broken links and other rustdoc warnings)
         run: cargo doc --workspace --no-deps --all-features --locked
@@ -149,6 +149,40 @@ jobs:
         run: |
           growth=$(target/release/fluxome fba crates/fluxome/tests/data/e_coli_core.json --solver highs | awk -F'\t' '$1 == "# objective" { print $2 }')
           awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
+
+  # The Python bindings (crates/fluxome-py): build the abi3 wheel with
+  # maturin, install it, and run the pytest suite against it.
+  python:
+    name: Python bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fluxome
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
+          ref: ${{ vars.FEASIBLE_REF || 'main' }}
+          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
+          path: glpk-rs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fluxome
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install maturin pytest numpy pandas
+          maturin build --release --locked -m crates/fluxome-py/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          pip install "$RUNNER_TEMP"/wheels/fluxome-*.whl
+      - name: pytest
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pytest crates/fluxome-py/tests -v
 
   # The rust-version in Cargo.toml must build.
   msrv:

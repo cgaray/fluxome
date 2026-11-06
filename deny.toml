@@ -5,7 +5,8 @@ all-features = true
 [licenses]
 # Zlib: foldhash (via hashbrown); Unicode-3.0: unicode-ident
 # BSD-3-Clause and ISC: bindgen and libloading, build tools of the optional HiGHS backend
-allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0", "BSD-3-Clause", "ISC"]
+# BSD-2-Clause: numpy; Apache-2.0 WITH LLVM-exception: target-lexicon (via pyo3-build-config), of the Python bindings
+allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0", "BSD-3-Clause", "ISC", "BSD-2-Clause", "Apache-2.0 WITH LLVM-exception"]
 confidence-threshold = 0.9
 
 [advisories]
