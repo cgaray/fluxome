@@ -15,6 +15,7 @@
 - [Model quality](guide/quality.md)
 - [Solvers](guide/solvers.md)
 - [Command line](cli.md)
+- [Python](python.md)
 
 # How it works
 

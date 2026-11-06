@@ -5,7 +5,7 @@
 set -e
 
 # only this workspace: `--all` would also check the feasible path dependency
-if ! cargo fmt --check -p fluxome -p fluxome-cli >/dev/null 2>&1; then
+if ! cargo fmt --check -p fluxome -p fluxome-cli -p fluxome-py >/dev/null 2>&1; then
     echo "pre-commit: code is not formatted; run: cargo fmt" >&2
     exit 1
 fi

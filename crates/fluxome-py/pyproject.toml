@@ -1,0 +1,32 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "fluxome"
+description = "Constraint-based metabolic modeling (FBA, FVA, deletions, sampling) in Rust"
+requires-python = ">=3.9"
+license = "MIT OR Apache-2.0"
+authors = [{ name = "Christopher Garay" }]
+keywords = ["metabolism", "fba", "systems-biology", "sbml", "cobra"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+# to_numpy() and to_pandas() import these when called; fluxome itself needs neither
+numpy = ["numpy"]
+pandas = ["pandas"]
+test = ["pytest", "numpy", "pandas"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "fluxome._fluxome"
+# the bindings are behind this feature, so `cargo test --workspace` doesn't need Python
+features = ["python"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

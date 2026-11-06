@@ -1,0 +1,128 @@
+//! Python bindings for fluxome: the `fluxome._fluxome` extension module,
+//! re-exported by the `fluxome` Python package (`python/fluxome`).
+//!
+//! Build with maturin (`maturin develop -m crates/fluxome-py/Cargo.toml`),
+//! which enables the `python` feature. Without it this crate compiles to
+//! nothing, so `cargo test --workspace` needs neither Python nor PyO3.
+#![cfg(feature = "python")]
+
+mod model;
+mod results;
+
+use std::path::PathBuf;
+
+use fluxome::{Error, Solver, Status};
+use pyo3::create_exception;
+use pyo3::exceptions::{PyException, PyFileNotFoundError, PyKeyError, PyOSError, PyUserWarning, PyValueError};
+use pyo3::prelude::*;
+
+use crate::model::{PyGene, PyMetabolite, PyModel, PyReaction, PyView};
+use crate::results::{PyDeletion, PyDeletions, PyExchange, PyFinding, PyFva, PyReport, PySamples, PySolution, PySummary};
+
+create_exception!(fluxome, SolverError, PyException, "The solver couldn't give an optimum.");
+create_exception!(
+    fluxome,
+    Infeasible,
+    SolverError,
+    "No flux distribution satisfies the bounds and constraints (e.g. after a lethal deletion)."
+);
+create_exception!(fluxome, Unbounded, SolverError, "The objective can grow without limit.");
+
+/// The Python exception for a fluxome error: `KeyError` for unknown ids
+/// (with the closest id), `Infeasible` and `Unbounded` (subclasses of
+/// `SolverError`), `OSError` for files, `ValueError` for the rest.
+pub(crate) fn to_py(e: Error) -> PyErr {
+    let msg = e.to_string();
+    match e {
+        Error::NotFound { .. } => PyKeyError::new_err(msg),
+        Error::NotOptimal(Status::Infeasible) => Infeasible::new_err(msg),
+        Error::NotOptimal(Status::Unbounded) => Unbounded::new_err(msg),
+        Error::NotOptimal(_) | Error::Solver(_) => SolverError::new_err(msg),
+        Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => PyFileNotFoundError::new_err(msg),
+        Error::Io { .. } => PyOSError::new_err(msg),
+        _ => PyValueError::new_err(msg),
+    }
+}
+
+/// `result.or_raise()?`: a fluxome result as a Python one.
+pub(crate) trait OrRaise<T> {
+    fn or_raise(self) -> PyResult<T>;
+}
+
+impl<T> OrRaise<T> for Result<T, Error> {
+    fn or_raise(self) -> PyResult<T> {
+        self.map_err(to_py)
+    }
+}
+
+/// A `solver=` argument: `None` for the default.
+pub(crate) fn parse_solver(name: Option<&str>) -> PyResult<Option<Solver>> {
+    match name {
+        None => Ok(None),
+        Some(name) => {
+            let s: Solver = name.parse().or_raise()?;
+            s.backend().or_raise()?;
+            Ok(Some(s))
+        }
+    }
+}
+
+/// Reads a model by file extension: `.json` (COBRA JSON), or `.xml` /
+/// `.sbml` (SBML). Problems found in an SBML file are issued as
+/// `UserWarning`s.
+#[pyfunction]
+fn read(py: Python<'_>, path: PathBuf) -> PyResult<PyModel> {
+    let (model, warnings) = py.detach(|| fluxome::io::read_with_warnings(&path)).or_raise()?;
+    let category = py.get_type::<PyUserWarning>();
+    for w in warnings {
+        PyErr::warn(py, &category, &std::ffi::CString::new(w).unwrap_or_default(), 1)?;
+    }
+    Ok(PyModel::from(model))
+}
+
+/// The solvers this build includes, e.g. `["feasible"]`.
+#[pyfunction]
+fn solvers() -> Vec<&'static str> {
+    Solver::available().map(Solver::name).collect()
+}
+
+/// The solver used when none is given (`"feasible"` unless changed).
+#[pyfunction]
+fn default_solver() -> &'static str {
+    fluxome::solver::default_solver().name()
+}
+
+/// Makes `name` the solver used when none is given.
+#[pyfunction]
+fn set_default_solver(name: &str) -> PyResult<()> {
+    let s: Solver = name.parse().or_raise()?;
+    fluxome::solver::set_default_solver(s).or_raise()
+}
+
+#[pymodule]
+fn _fluxome(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = m.py();
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_function(wrap_pyfunction!(read, m)?)?;
+    m.add_function(wrap_pyfunction!(solvers, m)?)?;
+    m.add_function(wrap_pyfunction!(default_solver, m)?)?;
+    m.add_function(wrap_pyfunction!(set_default_solver, m)?)?;
+    m.add("SolverError", py.get_type::<SolverError>())?;
+    m.add("Infeasible", py.get_type::<Infeasible>())?;
+    m.add("Unbounded", py.get_type::<Unbounded>())?;
+    m.add_class::<PyModel>()?;
+    m.add_class::<PyView>()?;
+    m.add_class::<PyReaction>()?;
+    m.add_class::<PyMetabolite>()?;
+    m.add_class::<PyGene>()?;
+    m.add_class::<PySolution>()?;
+    m.add_class::<PyFva>()?;
+    m.add_class::<PyDeletions>()?;
+    m.add_class::<PyDeletion>()?;
+    m.add_class::<PySamples>()?;
+    m.add_class::<PyReport>()?;
+    m.add_class::<PyFinding>()?;
+    m.add_class::<PySummary>()?;
+    m.add_class::<PyExchange>()?;
+    Ok(())
+}

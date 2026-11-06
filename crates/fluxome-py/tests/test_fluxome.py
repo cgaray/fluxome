@@ -1,0 +1,477 @@
+"""The Python API on e_coli_core, with the reference values of the Rust tests
+(crates/fluxome/tests)."""
+
+import copy
+import math
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import fluxome
+
+DATA = Path(__file__).resolve().parents[2] / "fluxome" / "tests" / "data"
+GROWTH = 0.8739215069684307
+ESSENTIAL = ["b0720", "b1136", "b1779", "b2415", "b2416", "b2779", "b2926"]
+
+
+@pytest.fixture
+def model():
+    return fluxome.read(DATA / "e_coli_core.json")
+
+
+def toy():
+    """A -> B directly, or through C in two steps; B is exported."""
+    m = fluxome.Model("toy")
+    m.add_reaction("in", "-> a", bounds=(0, 10))
+    m.add_reaction("direct", "a -> b")
+    m.add_reaction("via1", "a -> c")
+    m.add_reaction("via2", "c -> b")
+    m.add_reaction("out", "b ->")
+    m.objective = "out"
+    return m
+
+
+# ---- reading, writing, and the model's contents ----
+
+
+def test_read_both_formats(model):
+    sbml = fluxome.read(str(DATA / "e_coli_core.xml"))
+    for m in (model, sbml):
+        assert (len(m.reactions), len(m.metabolites), len(m.genes)) == (95, 72, 137)
+        assert m.id == "e_coli_core"
+        assert m.objective == {"BIOMASS_Ecoli_core_w_GAM": 1.0}
+        assert m.objective_direction == "max"
+    assert sbml.reactions.ids() == model.reactions.ids()
+    assert repr(model) == "<Model e_coli_core: 95 reactions, 72 metabolites, 137 genes>"
+
+
+def test_missing_file_and_bad_extension(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        fluxome.read(tmp_path / "nope.json")
+    (tmp_path / "m.txt").write_text("")
+    with pytest.raises(ValueError, match="unknown model file type"):
+        fluxome.read(tmp_path / "m.txt")
+
+
+@pytest.mark.parametrize("ext", ["json", "xml"])
+def test_write_round_trip(model, tmp_path, ext):
+    path = tmp_path / f"model.{ext}"
+    model.reactions["PGK"].bounds = (-5, 5)
+    model.write(path)
+    back = fluxome.read(path)
+    assert back.reactions.ids() == model.reactions.ids()
+    assert back.reactions["PGK"].bounds == (-5.0, 5.0)
+    assert back.reactions["PFK"].gene_rule == model.reactions["PFK"].gene_rule
+    assert math.isclose(back.fba().objective, model.fba().objective, rel_tol=1e-9)
+
+
+def test_reaction_properties(model):
+    r = model.reactions["PGK"]
+    assert r.id == "PGK"
+    assert r.name == "Phosphoglycerate kinase"
+    assert r.bounds == (-1000.0, 1000.0)
+    assert r.gene_rule == r.gene_reaction_rule == "b2926"
+    assert r.equation == "3pg_c + atp_c <=> 13dpg_c + adp_c"
+    assert r.metabolites == {"3pg_c": -1.0, "atp_c": -1.0, "13dpg_c": 1.0, "adp_c": 1.0}
+    assert r.subsystem == "Glycolysis/Gluconeogenesis"
+    assert [g.id for g in r.genes] == ["b2926"]
+    assert r.reversibility and not r.boundary
+    assert model.reactions["EX_glc__D_e"].boundary
+    assert repr(r) == "<Reaction PGK: 3pg_c + atp_c <=> 13dpg_c + adp_c>"
+    assert model.reactions[0].id == model.reactions.ids()[0]
+    assert model.reactions[-1].id == model.reactions.ids()[-1]
+    assert model.reactions.get_by_id("PGK") == r
+    assert "PGK" in model.reactions and "pgk" not in model.reactions
+    assert model.reactions.get("nope") is None
+    assert [x.id for x in model.reactions][:3] == model.reactions.ids()[:3]
+    assert len({r, model.reactions["PGK"]}) == 1
+
+
+def test_handles_write_through(model):
+    glc = model.reactions["EX_glc__D_e"]
+    glc.lower_bound = -5
+    assert model.reactions["EX_glc__D_e"].bounds == (-5.0, 1000.0)
+    assert math.isclose(model.fba()["EX_glc__D_e"], -5.0, abs_tol=1e-9)
+    glc.bounds = (-10, 0)
+    assert glc.upper_bound == 0.0
+    with pytest.raises(ValueError):
+        glc.lower_bound = 1  # above the upper bound
+    with pytest.raises(ValueError):
+        glc.bounds = (math.nan, 0)
+    assert glc.bounds == (-10.0, 0.0)
+    pfk = model.reactions["PFK"]
+    pfk.gene_rule = "b3916 or new_gene"
+    assert "new_gene" in model.genes
+    with pytest.raises(ValueError, match="gene rule"):
+        pfk.gene_rule = "b3916 and (b1723"
+    pfk.knock_out()
+    assert pfk.bounds == (0.0, 0.0)
+
+
+def test_metabolites_and_genes(model):
+    atp = model.metabolites["atp_c"]
+    assert (atp.compartment, atp.formula, atp.charge) == ("c", "C10H12N5O13P3", -4)
+    assert "PGK" in [r.id for r in atp.reactions]
+    atp.charge = -3
+    assert model.metabolites["atp_c"].charge == -3
+    g = model.genes["b2926"]
+    assert g.name == "pgk"
+    assert [r.id for r in g.reactions] == ["PGK"]
+
+
+def test_unknown_ids_suggest_the_closest(model):
+    with pytest.raises(KeyError, match=r'no reaction "pgk" \(did you mean "PGK"\?\)'):
+        model.reactions["pgk"]
+    sol = model.fba()
+    with pytest.raises(KeyError, match='did you mean "EX_glc__D_e"'):
+        sol["EX_glc_D_e"]
+    with pytest.raises(KeyError, match="no gene"):
+        model.deletions(genes=["b9999"])
+    with pytest.raises(KeyError):
+        model.fva(["nope"])
+    with pytest.raises(IndexError):
+        model.reactions[95]
+
+
+def test_add_reaction():
+    m = fluxome.Model("t")
+    r = m.add_reaction("PGK", "3pg_c + atp_c <=> 13dpg_c + adp_c", bounds=(-1000, 1000), rule="b2926")
+    assert r.equation == "3pg_c + atp_c <=> 13dpg_c + adp_c"
+    assert r.gene_rule == "b2926" and "b2926" in m.genes
+    assert len(m.metabolites) == 4
+    a = m.add_reaction("ATPM", "atp_c -> adp_c", bounds=(8.39, 1000), name="maintenance", subsystem="x")
+    assert (a.lower_bound, a.name, a.subsystem) == (8.39, "maintenance", "x")
+    assert m.add_reaction("back", "a <- b").bounds == (-1000.0, 0.0)
+    # bad arguments add nothing
+    n = len(m.reactions)
+    with pytest.raises(ValueError, match="already has"):
+        m.add_reaction("PGK", "a -> b")
+    with pytest.raises(ValueError, match="equation"):
+        m.add_reaction("bad", "a + b")
+    with pytest.raises(ValueError):
+        m.add_reaction("bad", "x -> y", bounds=(1, 0))
+    with pytest.raises(ValueError, match="gene rule"):
+        m.add_reaction("bad", "x -> y", rule="g1 and")
+    assert len(m.reactions) == n and "x" not in m.metabolites
+
+
+def test_objective(model):
+    model.objective = "ATPM"
+    assert model.objective == {"ATPM": 1.0}
+    assert model.fba().objective > 100
+    model.objective = {"BIOMASS_Ecoli_core_w_GAM": 2.0}
+    assert math.isclose(model.fba().objective, 2 * GROWTH, rel_tol=1e-7)
+    model.objective = model.reactions["BIOMASS_Ecoli_core_w_GAM"]
+    model.objective_direction = "min"
+    assert model.fba().objective == pytest.approx(0.0, abs=1e-9)
+    with pytest.raises(KeyError):
+        model.objective = "nope"
+    with pytest.raises(ValueError):
+        model.objective_direction = "sideways"
+
+
+def test_context_manager_and_copies(model):
+    with model:
+        model.reactions["PGI"].knock_out()
+        model.add_reaction("extra", "a -> b")
+        assert "extra" in model.reactions
+    assert model.reactions["PGI"].bounds == (-1000.0, 1000.0)
+    assert "extra" not in model.reactions
+    c = model.copy()
+    c.reactions["PGI"].knock_out()
+    assert model.reactions["PGI"].bounds == (-1000.0, 1000.0)
+    assert copy.deepcopy(model).reactions["PGI"].bounds == (-1000.0, 1000.0)
+
+
+# ---- analyses ----
+
+
+def test_fba(model):
+    sol = model.fba()
+    assert math.isclose(sol.objective, GROWTH, rel_tol=1e-7)
+    assert sol.status == "optimal"
+    assert math.isclose(sol["EX_glc__D_e"], -10.0, abs_tol=1e-9)
+    assert sol[model.reactions.ids().index("EX_glc__D_e")] == sol["EX_glc__D_e"]
+    assert sol[model.reactions["EX_glc__D_e"]] == sol["EX_glc__D_e"]
+    fluxes = sol.fluxes
+    assert isinstance(fluxes, dict) and len(fluxes) == len(sol) == 95
+    assert list(fluxes) == model.reactions.ids() == list(sol)
+    assert dict(sol) == fluxes
+    assert set(sol.shadow_prices) == set(model.metabolites.ids())
+    assert "PGK" in sol.reduced_costs
+    assert model.optimize().objective == sol.objective
+
+
+def test_infeasible_and_unbounded():
+    m = toy()
+    m.reactions["out"].lower_bound = 20
+    with pytest.raises(fluxome.Infeasible):
+        m.fba()
+    with pytest.raises(fluxome.SolverError):
+        m.fba()
+    m = toy()
+    for r in m.reactions:
+        r.upper_bound = math.inf
+    with pytest.raises(fluxome.Unbounded):
+        m.fba()
+    assert m.fva(["out"], fraction=0.0)["out"] == (0.0, math.inf)
+    assert issubclass(fluxome.Infeasible, fluxome.SolverError)
+    assert issubclass(fluxome.Unbounded, fluxome.SolverError)
+
+
+def test_pfba(model):
+    p = model.pfba()
+    assert math.isclose(p.objective, GROWTH, rel_tol=1e-7)
+    assert math.isclose(p.total_flux, 518.4220855, rel_tol=1e-6)
+    relaxed = model.pfba(fraction=0.5)
+    assert relaxed.total_flux < p.total_flux
+    assert math.isclose(relaxed.objective, 0.5 * GROWTH, rel_tol=1e-6)
+    with pytest.raises(ValueError):
+        model.pfba(fraction=1.5)
+
+
+def test_fva(model):
+    r = model.fva()
+    assert len(r) == 95 and math.isclose(r.optimum, GROWTH, rel_tol=1e-9)
+    lo, hi = r["BIOMASS_Ecoli_core_w_GAM"]
+    assert math.isclose(lo, GROWTH, rel_tol=1e-6) and math.isclose(hi, GROWTH, rel_tol=1e-6)
+    assert r["EX_glc__D_e"] == pytest.approx((-10.0, -10.0), abs=1e-6)
+    p = model.pfba()
+    for rid, (lo, hi) in r.items():
+        assert lo - 1e-6 <= p[rid] <= hi + 1e-6, rid
+    assert r.to_dict() == dict(r.items())
+
+    r0 = model.fva(["BIOMASS_Ecoli_core_w_GAM", "PGI"], fraction=0.0)
+    assert len(r0) == 2 and list(r0) == ["BIOMASS_Ecoli_core_w_GAM", "PGI"]
+    lo, hi = r0["BIOMASS_Ecoli_core_w_GAM"]
+    assert math.isclose(hi, GROWTH, rel_tol=1e-6) and abs(lo) < 1e-9
+    assert "PFK" not in r0 and r0.get("PFK") is None
+    with pytest.raises(KeyError, match="analyzed"):
+        r0["PFK"]
+    with pytest.raises(ValueError):
+        model.fva(fraction=-0.1)
+    assert model.fva("PGI")["PGI"] == pytest.approx(r["PGI"], abs=1e-9)
+
+
+def test_toy_network():
+    m = toy()
+    assert m.fba().objective == 10.0
+    assert m.pfba().total_flux == pytest.approx(30.0, abs=1e-7)
+    r = m.fva()
+    assert r["direct"] == pytest.approx((0.0, 10.0), abs=1e-7)
+    assert r["via1"][1] == pytest.approx(10.0, abs=1e-7)
+    assert m.fva(fraction=0.5)["out"] == pytest.approx((5.0, 10.0), abs=1e-7)
+    d = m.deletions(reactions=["direct"])
+    assert d["direct"].objective == pytest.approx(10.0, abs=1e-7)
+    d = m.deletions(reactions=["direct", "via1"], pairs=True)
+    assert abs(d["direct", "via1"].objective) < 1e-7
+
+
+def test_gene_deletions(model):
+    genes = model.deletions()
+    assert len(genes) == 137
+    assert math.isclose(genes.wild_type, GROWTH, rel_tol=1e-9)
+    assert abs(genes["b1779"].objective) < 1e-6
+    assert 0.8 < genes["b4025"].objective < GROWTH
+    assert math.isclose(genes["b0875"].objective, GROWTH, rel_tol=1e-6)
+    assert sorted(d.id for d in genes.lethal()) == ESSENTIAL
+    assert sorted(d.id for d in genes.lethal(threshold=0.01)) == ESSENTIAL
+    assert genes["b1779"].is_lethal() and not genes["b4025"].is_lethal()
+    assert genes["b1779"].ids == ("b1779",)
+    d = genes.to_dict()
+    assert len(d) == 137 and d["b4025"] == genes["b4025"].objective
+    assert len(list(genes)) == 137
+
+
+def test_reaction_and_pair_deletions(model):
+    rxns = model.deletions(reactions=["BIOMASS_Ecoli_core_w_GAM", "ATPM"])
+    assert rxns["BIOMASS_Ecoli_core_w_GAM"].is_lethal(0.01)
+    assert rxns["ATPM"].relative > 1.0
+    assert len(model.deletions(reactions=True)) == 95
+    both = model.deletions(genes=["b3916", "b1723", "b4025"], pairs=True)
+    assert len(both) == 3
+    assert [d.id for d in both][0] == "b3916+b1723"
+    assert both["b3916+b1723"].ids == ("b3916", "b1723")
+    assert both[("b1723", "b3916")].id == "b3916+b1723"
+    with pytest.raises(ValueError, match="not both"):
+        model.deletions(genes=["b4025"], reactions=True)
+    with pytest.raises(ValueError, match="method"):
+        model.deletions(method="magic")
+
+
+def test_moma_and_room(model):
+    wt = model.pfba()
+    for gene, growth, dist in [
+        ("b4025", 0.8425697466822636, 70.96499763492464),
+        ("b0767", 0.8321671165963798, 71.06716241335685),
+    ]:
+        sol = model.without_genes([gene]).moma(wt)
+        assert sol.objective == pytest.approx(growth, abs=1e-6)
+        assert sum(abs(sol[r] - wt[r]) for r in wt) == pytest.approx(dist, abs=1e-5)
+    mutant = model.without_genes("b4025")
+    assert mutant.reactions["PGI"].bounds == (0.0, 0.0)
+    assert model.reactions["PGI"].bounds == (-1000.0, 1000.0)
+    assert mutant.room(wt).objective > 0.8
+    relaxed = mutant.room(wt, linear=True)
+    assert 0 < relaxed.objective <= GROWTH
+    assert model.without_reactions(["PGI"]).reactions["PGI"].bounds == (0.0, 0.0)
+
+    scan = model.deletions(genes=["b4025", "b0767", "b2914"], method="moma")
+    assert scan["b4025"].objective == pytest.approx(0.8425697466822636, abs=1e-6)
+    assert scan["b2914"].objective == pytest.approx(scan.wild_type, abs=1e-9)
+    # ROOM scans solve a MILP per deletion: a small one here
+    room = toy().deletions(reactions=["direct", "via1"], method="room")
+    assert 9 < room["direct"].objective <= 10 + 1e-6
+
+
+def test_sampling(model):
+    s = model.sample(100, thinning=20)
+    assert s.shape == (100, 95) and len(s) == 100
+    assert s.reaction_ids == model.reactions.ids()
+    pgk = s["PGK"]
+    assert len(pgk) == 100
+    assert s.mean("PGK") == pytest.approx(sum(pgk) / 100, abs=1e-9)
+    assert s.quantile("PGK", 0.0) == min(pgk) and s.quantile("PGK", 1.0) == max(pgk)
+    assert s.std("PGI") > 0.1
+    assert all(v >= 8.39 - 1e-6 for v in s["ATPM"])
+    with pytest.raises(KeyError, match='did you mean "PGK"'):
+        s["pgk"]
+    with pytest.raises(ValueError):
+        s.quantile("PGK", 1.5)
+    rows = s.tolist()
+    assert len(rows) == 100 and rows[3][model.reactions.ids().index("PGK")] == pgk[3]
+    # the same seed gives the same samples
+    assert model.sample(20, thinning=10, seed=7).tolist() == model.sample(20, thinning=10, seed=7).tolist()
+    assert model.sample(20, thinning=10, seed=7).tolist() != model.sample(20, thinning=10, seed=8).tolist()
+    near = model.sample(50, thinning=10, fraction=0.9)
+    assert min(near["BIOMASS_Ecoli_core_w_GAM"]) >= 0.9 * GROWTH - 1e-6
+    with pytest.raises(ValueError):
+        model.sample(10, thinning=0)
+
+
+def test_check(model):
+    report = model.check()
+    for check in ["mass_balance", "charge_balance", "stoichiometric_consistency", "energy_cycles", "growth", "formulas"]:
+        assert report[check].verdict == "pass", report[check].summary
+    assert report["biomass_weight"].verdict == "fail"
+    blocked = report["biomass_precursors"].items
+    assert "atp_c" in blocked and "nad_c" in blocked
+    assert len(report["blocked_reactions"].items) == 8
+    assert report["duplicates"].items == ["SUCDi = FRD7"]
+    assert 0.85 < report.score < 0.95
+    assert "mass_balance" in report and len(list(report)) == len(report.findings)
+    assert "Mass balance" in str(report)
+    quick = model.check(flux=False)
+    assert "energy_cycles" not in quick and "mass_balance" in quick
+    with pytest.raises(KeyError):
+        quick["energy_cycles"]
+
+
+def test_remove_loops_and_summary(model):
+    # FRD7 and SUCDi form a cycle: run it as fast as the optimum allows
+    looped_model = model.copy()
+    looped_model.reactions["BIOMASS_Ecoli_core_w_GAM"].bounds = (GROWTH * (1 - 1e-9), GROWTH)
+    looped_model.objective = "FRD7"
+    looped = looped_model.fba()
+    assert looped["FRD7"] > 900
+    clean = model.remove_loops(looped)
+    assert abs(clean["FRD7"]) < 1e-6
+    assert clean.total_flux < looped.total_flux - 1000
+    assert clean["EX_glc__D_e"] == pytest.approx(looped["EX_glc__D_e"], abs=1e-6)
+
+    s = model.summary(model.pfba())
+    assert [e.metabolite for e in s.uptake] == ["o2_e", "glc__D_e", "nh4_e", "pi_e"]
+    glc = s.uptake[1]
+    assert (glc.reaction, glc.rate, glc.carbons, glc.carbon_share) == ("EX_glc__D_e", 10.0, 6.0, 1.0)
+    assert [e.metabolite for e in s.secretion] == ["h2o_e", "co2_e", "h_e"]
+    assert "glc__D_e" in str(s)
+    assert [e.metabolite for e in model.summary().uptake] == ["o2_e", "glc__D_e", "nh4_e", "pi_e"]
+
+
+def test_solvers(model):
+    assert "feasible" in fluxome.solvers()
+    assert fluxome.default_solver() == "feasible"
+    assert model.fba(solver="feasible").objective == pytest.approx(GROWTH, rel=1e-7)
+    with pytest.raises(fluxome.SolverError, match="unknown solver"):
+        model.fba(solver="cplex")
+    if "highs" not in fluxome.solvers():
+        with pytest.raises(fluxome.SolverError, match="isn't in this build"):
+            model.fba(solver="highs")
+    else:
+        assert model.fba(solver="highs").objective == pytest.approx(GROWTH, rel=1e-7)
+
+
+# ---- threads ----
+
+
+def test_solves_release_the_gil(model):
+    """A long solve on another thread doesn't stop this one."""
+    gaps = []
+    duration = []
+
+    def work():
+        start = time.perf_counter()
+        model.sample(20000, thinning=500)
+        duration.append(time.perf_counter() - start)
+
+    t = threading.Thread(target=work)
+    t.start()
+    last = time.perf_counter()
+    while t.is_alive():
+        now = time.perf_counter()
+        gaps.append(now - last)
+        last = now
+    t.join()
+    if duration[0] < 0.1:
+        pytest.skip(f"the solve was too short to tell ({duration[0]:.3f} s)")
+    # holding the GIL would stall this loop for the whole solve
+    assert max(gaps) < 0.5 * duration[0]
+
+
+def test_threads_share_a_model(model):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: model.fba().objective, range(8)))
+    assert all(math.isclose(z, GROWTH, rel_tol=1e-7) for z in results)
+
+
+# ---- numpy and pandas (optional) ----
+
+
+def test_numpy(model):
+    np = pytest.importorskip("numpy")
+    s = model.sample(30, thinning=10)
+    a = s.to_numpy()
+    assert a.shape == (30, 95) and a.dtype == np.float64
+    assert np.array_equal(np.asarray(s), a)
+    assert np.asarray(s, dtype=np.float32).dtype == np.float32
+    assert list(a[:, s.reaction_ids.index("PGK")]) == s["PGK"]
+
+
+def test_pandas(model):
+    pd = pytest.importorskip("pandas")
+    fluxes = model.fba().to_pandas()
+    assert isinstance(fluxes, pd.Series) and fluxes["EX_glc__D_e"] == pytest.approx(-10.0)
+    fva = model.fva(["PGI", "PFK"]).to_pandas()
+    assert list(fva.columns) == ["minimum", "maximum"] and list(fva.index) == ["PGI", "PFK"]
+    dels = model.deletions().to_pandas()
+    assert len(dels) == 137 and sorted(dels.index[~(dels.relative >= 0.01)]) == ESSENTIAL
+    assert set(dels.columns) == {"ids", "objective", "relative", "status"}
+    samples = model.sample(10, thinning=10).to_pandas()
+    assert samples.shape == (10, 95) and "PGK" in samples.columns
+
+
+def test_without_numpy_and_pandas(model, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    monkeypatch.setitem(sys.modules, "pandas", None)
+    s = model.sample(5, thinning=10)
+    assert len(s.tolist()) == 5
+    with pytest.raises(ImportError):
+        s.to_numpy()
+    with pytest.raises(ImportError):
+        model.fba().to_pandas()

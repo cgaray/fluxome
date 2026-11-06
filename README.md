@@ -14,6 +14,7 @@ cargo run --release -p fluxome --example fva_bench -- MODEL   # warm vs cold LP 
 | Path | Contents |
 |---|---|
 | `crates/fluxome` | The library. |
+| `crates/fluxome-py` | Python bindings (PyO3, built with maturin): `import fluxome`. See [Python](#python-cratesfluxome-py). |
 | `crates/fluxome-cli` | The `fluxome` binary: `fluxome <command> MODEL`. It prints tables in a terminal, TSV when piped (or with `--tsv`), and JSON with `--json`; warnings and errors go to stderr. |
 | `crates/fluxome/tests/data` | BiGG `e_coli_core` (.json, .xml), downloaded from bigg.ucsd.edu. |
 | `book` | The user guide (mdBook): `mdbook serve book`. The capability survey is `book/src/design/capabilities.md`. |
@@ -81,6 +82,36 @@ toy.maximize("export")?;
   - Rows are the mass balances followed by the constraints; columns are the reactions, then any added columns.
   - It warm-starts from the last basis. Adding rows or columns discards that basis, because feasible accepts only a basis of the same shape.
   - It validates bounds before passing them to feasible, which panics on invalid bounds.
+
+## Python (`crates/fluxome-py`)
+
+`import fluxome` gives the library to Python, with an API close to cobrapy's. Build it into a virtualenv with [maturin](https://www.maturin.rs) (Python 3.9+, one abi3 wheel for all versions):
+
+```sh
+pip install maturin && maturin develop --release -m crates/fluxome-py/Cargo.toml
+pip install pytest numpy pandas && pytest crates/fluxome-py/tests     # the Python test suite
+```
+
+```python
+import fluxome
+
+model = fluxome.read("e_coli_core.xml")
+sol = model.fba()                                    # Solution: sol.objective, sol["PGK"], sol.fluxes
+model.reactions["EX_o2_e"].lower_bound = -5          # handles write through to the model
+model.add_reaction("PGK2", "3pg_c + atp_c <=> 13dpg_c + adp_c", bounds=(-1000, 1000), rule="b2926")
+ranges = model.fva(["PGI", "PFK"], fraction=0.9)     # {id: (min, max)}, .to_pandas()
+essential = [d.id for d in model.deletions().lethal()]
+samples = model.sample(1000, fraction=0.9).to_numpy()
+with model:                                          # changes are undone on exit
+    model.objective = "ATPM"
+```
+
+- Analyses are methods with the Rust builder settings as keyword arguments: `fba`, `pfba(fraction=)`, `fva(reactions=, fraction=)`, `deletions(genes=, reactions=, pairs=, method="fba"|"moma"|"room")`, `sample(n, thinning=, seed=, fraction=)`, `moma`, `room`, `remove_loops`, `summary`, `check`; each takes `solver="feasible"|"highs"`.
+- They release the GIL while solving, and FVA, deletions and sampling use every core.
+- Unknown ids raise `KeyError` with the closest id; no optimum raises `fluxome.Infeasible` or `fluxome.Unbounded` (subclasses of `fluxome.SolverError`).
+- numpy and pandas are optional (`to_numpy()`, `to_pandas()`).
+- The bindings are behind the crate's `python` feature, which maturin enables (`pyproject.toml`). Without it the crate is empty, so `cargo test --workspace` needs neither Python nor PyO3. (`default-members` wouldn't do: `--workspace` builds every member.)
+- `crates/fluxome-py/bench/bench_cobra.py` compares read, FBA, FVA and deletions with cobrapy. The user guide's [Python chapter](book/src/python.md) has the results and a cobrapy-to-fluxome cheat sheet.
 
 ## Verified
 

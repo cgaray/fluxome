@@ -1,3 +1,8 @@
 /target
 /book/book
 /.claude/
+# Python bindings: maturin develop puts the extension next to the package
+__pycache__/
+.pytest_cache/
+/crates/fluxome-py/python/fluxome/*.so
+/crates/fluxome-py/python/fluxome/*.pyd
