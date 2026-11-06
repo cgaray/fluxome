@@ -9,17 +9,23 @@ fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 | Command | Does |
 |---|---|
 | `fluxome info MODEL` | size, objective and medium |
-| `fluxome fba MODEL` | [flux balance analysis](guide/fba.md); the reactions that carry flux, largest first (`--all` for every one) |
+| `fluxome fba MODEL` | [flux balance analysis](guide/fba.md); the reactions that carry flux, largest first (`--all` for every one, `--summary` for uptakes and secretions, `--loopless` to remove cycles) |
 | `fluxome pfba MODEL` | [parsimonious FBA](guide/pfba-fva.md#parsimonious-fba) (`--fraction`, `--all`) |
-| `fluxome fva MODEL [REACTION...]` | [flux ranges](guide/pfba-fva.md#flux-variability-analysis) of the given reactions, or all (`--fraction`) |
+| `fluxome fva MODEL [REACTION...]` | [flux ranges](guide/pfba-fva.md#flux-variability-analysis) of the given reactions, or all (`--fraction`, `--loopless`) |
 | `fluxome sample MODEL` | [flux samples](guide/sampling.md) (`-n`, default 1000; `--thinning`, `--seed`, `--fraction`); a summary per reaction in a terminal, one row per sample with `--tsv` |
-| `fluxome delete MODEL [ID...]` | [gene deletions](guide/deletions.md), or reaction deletions with `--reactions`; every pair of the ids with `--pairs`; only the lethal ones with `--lethal` (below `--threshold`, default 0.01) |
+| `fluxome delete MODEL [ID...]` | [gene deletions](guide/deletions.md), or reaction deletions with `--reactions`; every pair of the ids (or of all) with `--pairs`; only the lethal ones with `--lethal` (below `--threshold`, default 0.01); [MOMA or ROOM](guide/deletions.md#beyond-optimal-growth-moma-and-room) with `--moma` / `--room` |
 | `fluxome eflux MODEL EXPRESSION` | [E-Flux](guide/expression.md#e-flux): bounds scaled by expression (`--normalize`, `--pfba`) |
 | `fluxome gimme MODEL EXPRESSION` | [GIMME](guide/expression.md#gimme) (`--threshold`, `--fraction`) |
 | `fluxome imat MODEL EXPRESSION` | [iMAT](guide/expression.md#imat), a MILP (`--low`, `--high`, `--epsilon`) |
 | `fluxome envelope MODEL TARGET` | [production envelope](guide/envelopes.md#production-envelopes) of `TARGET` along the objective, or along `--x REACTION` (repeat for a grid); `--points`, default 20; a table and, for one axis, a plot of the band |
 | `fluxome plane MODEL X Y` | [phenotype phase plane](guide/envelopes.md#phenotype-phase-planes): the optimum over a grid of two fluxes (`--points`, default 20), as a shaded map |
 | `fluxome medium MODEL` | [minimal medium](guide/envelopes.md#minimal-media) for `--growth` (default 0.1): the least total uptake, or the fewest uptakes with `--minimize-components`; up to K media with `--alternatives K` |
+| `fluxome check MODEL` | [quality checks](guide/quality.md) with a score (`--quick` skips LPs, `--all` lists everything, `--strict` fails on any failed check) |
+| `fluxome gapfill MODEL UNIVERSAL` | [gap-filling](guide/quality.md#filling-gaps) from a database model (`--growth`, `--alternatives`, `--exchanges`) |
+| `fluxome optknock MODEL TARGET` | [OptKnock](guide/strain-design.md) knockouts for a product (`-k`, `--min-growth`, `--candidates`) |
+| `fluxome fastcc MODEL` | [consistent reactions](guide/expression.md#context-specific-models-fastcore) (`--out FILE` writes the consistent model) |
+| `fluxome fastcore MODEL CORE...` | a context-specific model around the core (`@FILE` for ids from a file, `--out FILE`) |
+| `fluxome dfba MODEL --metabolite EX=MM` | [dynamic FBA](guide/dfba.md) of a batch culture (`--uptake EX=VMAX:KM`, `--biomass`, `--step`, `--until`) |
 | `fluxome convert MODEL OUT` | write the model as COBRA JSON (`.json`), SBML (`.xml`, `.sbml`) or a COBRA Toolbox MATLAB file (`.mat`) |
 
 Options for every command:
@@ -30,6 +36,7 @@ Options for every command:
 | `--minimize` | minimize the objective instead of maximizing it |
 | `--json` / `--tsv` | JSON, or tab-separated values |
 | `--color auto\|always\|never` | color in the terminal (`auto` also honors `NO_COLOR`) |
+| `--solver feasible\|highs` | the [LP solver](guide/solvers.md) (or `FLUXOME_SOLVER`); `highs` needs a build with `--features highs` |
 
 Lists of ids can be separated by spaces or commas: `fluxome fva model.xml PGI PFK` and `fluxome fva model.xml PGI,PFK` are the same.
 
