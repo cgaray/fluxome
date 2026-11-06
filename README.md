@@ -1,14 +1,25 @@
 # fluxome
 
-Constraint-based metabolic modeling (FBA and friends) in Rust, on the pure-Rust [feasible](https://github.com/cgaray/feasible) LP/MILP solver. Built to power [eflux](../eflux). The plan is to move eflux-rs's model, SBML, GPR and LP code onto fluxome; that hasn't been done yet.
+Constraint-based metabolic modeling in Rust, with a command line and Python bindings. It's fast: FVA of iML1515 in about 1 s (cobrapy: 54 s), every gene pair of iML1515 (1.15 million) in about 34 s (cobrapy: about 2 hours), and the same answers. It runs on the pure-Rust [feasible](https://github.com/cgaray/feasible) LP/MILP solver, or optionally HiGHS. Built to power [eflux](../eflux).
+
+- **Models:** read and write SBML (L2 COBRA, L3 fbc v1–v3, groups), COBRA JSON and COBRA Toolbox `.mat`. Build models from reaction equations. Gene rules, extra linear constraints.
+- **Analyses:**
+  - FBA, pFBA, FVA, loop removal, exchange summaries, flux sampling (OptGP);
+  - single and double gene/reaction deletions with FBA, linear MOMA or ROOM;
+  - production envelopes, phenotype phase planes, minimal media, gap-filling, dynamic FBA;
+  - expression integration: E-Flux, GIMME, iMAT.
+- **Quality:** memote-style checks covering mass and charge balance, stoichiometric consistency, energy-generating cycles, biomass, blocked reactions and dead ends.
+- **Every analysis** is a method with a small builder (`model.fva().fraction(0.9).run()?`), takes ids everywhere, and has a `fluxome <command>` on the command line. Unknown ids suggest the closest one.
+
+See the [book](book/src/introduction.md), especially [Performance](book/src/performance.md) and [Python](book/src/python.md).
 
 ```sh
 git config core.hooksPath .githooks       # once per clone: fmt + typos on commit, clippy on push
-cargo test --release                       # unit tests + tests/core.rs (e_coli_core, toy networks)
-cargo run --release -p fluxome-cli -- fba MODEL            # also info, pfba, fva, sample, delete, envelope, plane, medium, convert
-cargo run --release -p fluxome-cli -- delete MODEL --lethal
+cargo test --release                       # the test suite (e_coli_core, toy networks)
+cargo run --release -p fluxome-cli -- fba MODEL            # also: info, pfba, fva, sample, delete, check, gapfill, envelope, plane, medium, eflux, gimme, imat, dfba, convert
+cargo run --release -p fluxome-cli -- check MODEL          # quality report
 mdbook serve book --open                                  # the user guide
-cargo run --release -p fluxome --example fva_bench -- MODEL   # warm vs cold LP timing
+cd crates/fluxome-py && maturin develop --release         # the Python package
 ```
 
 | Path | Contents |
