@@ -20,7 +20,11 @@ println!("growth {} /h, glucose {}", sol.objective, sol["EX_glc__D_e"]);
 | `sol.reduced_cost("PGK")?` | a reaction's reduced cost |
 | `sol.total_flux()` | \\(\sum_j \lvert v_j \rvert\\), what [pFBA](pfba-fva.md) minimizes |
 
-FBA's optimal *value* is unique, but the *fluxes* usually aren't: many flux distributions reach the same growth rate. `fba` returns one of them, and which one depends on the solver's path. To pick a defined one, use [parsimonious FBA](pfba-fva.md#parsimonious-fba); to see how far each flux can vary, use [flux variability analysis](pfba-fva.md#flux-variability-analysis).
+FBA's optimal *value* is unique, but the *fluxes* usually aren't: many flux distributions reach the same growth rate. `fba` returns one of them, and which one depends on the solver's path. To pick a defined one:
+- [Parsimonious FBA](pfba-fva.md#parsimonious-fba) takes the solution with the least total flux.
+- **Geometric FBA** takes the center of the optimal face (Smallbone & Simeonidis 2009): `model.geometric_fba().run()?`, or `fluxome fba MODEL --geometric`. It shrinks every flux's range around its center until the ranges stop shrinking, which takes a few LP rounds. On e_coli_core, it puts the SUCDi/FRD7 cycle at the middle of its range. cobrapy's `geometric_fba` keeps the cycle at its minimum there, because its constraints use the FVA minimum instead of the center.
+
+To see how far each flux can vary, use [flux variability analysis](pfba-fva.md#flux-variability-analysis).
 
 ## Shadow prices
 

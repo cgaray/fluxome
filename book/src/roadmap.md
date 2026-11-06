@@ -15,6 +15,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - The `fluxome` command.
 - Dynamic FBA of batch cultures.
 - Gap-filling (MILP, with alternatives).
+- Geometric FBA.
 - Communities with SteadyCom.
 - OptKnock (reaction knockouts), checked against brute force.
 - FASTCC and FASTCORE (context-specific models).
@@ -34,7 +35,6 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 
 | Area | Methods |
 |---|---|
-| Analyses | geometric FBA |
 | Expression data | E-Flux2 and SPOT as linear variants |
 | Model files | RAVEN YAML; MAT v7.3 (HDF5) |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |

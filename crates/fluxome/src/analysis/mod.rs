@@ -19,6 +19,7 @@ pub mod fastcore;
 pub mod fba;
 pub mod fva;
 pub mod gapfill;
+pub mod geometric;
 pub mod loops;
 pub mod medium;
 pub mod moma;

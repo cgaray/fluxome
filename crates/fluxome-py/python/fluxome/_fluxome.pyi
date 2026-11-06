@@ -231,6 +231,7 @@ class Model:
         *,
         solver: Optional[_Solver] = None,
     ) -> list[list[str]]: ...
+    def geometric_fba(self, *, solver: Optional[_Solver] = None) -> Solution: ...
     def optknock(
         self,
         target: _Id,

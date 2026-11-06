@@ -101,3 +101,29 @@ fn loopless_fva_of_a_pure_cycle() {
     let (_, hi) = m.fva().run().unwrap()["L3"];
     assert!((hi - 990.0).abs() < 1e-6);
 }
+
+#[test]
+fn geometric_fba_is_central_and_matches_cobrapy_off_the_cycle() {
+    let m = fluxome::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/e_coli_core.json")).unwrap();
+    let g = m.geometric_fba().run().unwrap();
+    // cobrapy's geometric_fba, except on the SUCDi/FRD7 cycle, where its
+    // constraints use the FVA minimum instead of the center
+    for (id, v) in [
+        ("PGI", 4.860861),
+        ("PPC", 2.504309),
+        ("G6PDH2r", 4.959985),
+        ("GLUDy", -4.541857),
+        ("PDH", 9.282533),
+        ("ME1", 0.0),
+        ("PFL", 0.0),
+    ] {
+        assert!((g[id] - v).abs() < 1e-4, "{id}: {} vs {v}", g[id]);
+    }
+    assert!((g.objective - 0.8739215).abs() < 1e-6);
+    // the cycle sits at the center of its range
+    let fva = m.fva().run().unwrap();
+    for id in ["SUCDi", "FRD7"] {
+        let (lo, hi) = fva[id];
+        assert!((g[id] - 0.5 * (lo + hi)).abs() < 1e-3, "{id}: {} vs center {}", g[id], 0.5 * (lo + hi));
+    }
+}

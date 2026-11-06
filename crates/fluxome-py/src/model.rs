@@ -892,6 +892,24 @@ impl PyModel {
         Ok(PyDfba { inner: r })
     }
 
+    /// Geometric FBA: the unique optimal flux distribution at the center of
+    /// the optimal face.
+    #[pyo3(signature = (*, solver = None))]
+    fn geometric_fba(&self, py: Python<'_>, solver: Option<&str>) -> PyResult<PySolution> {
+        let solver = parse_solver(solver)?;
+        let m = &self.inner;
+        let sol = py
+            .detach(|| {
+                let mut g = m.geometric_fba();
+                if let Some(s) = solver {
+                    g = g.solver(s);
+                }
+                g.run()
+            })
+            .or_raise()?;
+        Ok(PySolution::new(sol, m))
+    }
+
     /// OptKnock: up to `max_knockouts` reaction knockouts that maximize
     /// `target` when the cell maximizes growth. Returns a dict with
     /// `knockouts`, `growth`, `production` (the most product at maximal

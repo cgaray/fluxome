@@ -127,6 +127,9 @@ enum Command {
         /// Remove internal cycles from the fluxes (CycleFreeFlux).
         #[arg(long)]
         loopless: bool,
+        /// The unique optimum at the center of the optimal face (geometric FBA).
+        #[arg(long, conflicts_with = "loopless")]
+        geometric: bool,
     },
     /// Parsimonious FBA: the optimal fluxes with the least total flux.
     Pfba {
@@ -1121,9 +1124,9 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
     fluxome::solver::set_default_solver(cli.solver)?;
     match &cli.command {
         Command::Info { input } => out.info(&read(input, err)?)?,
-        Command::Fba { input, all, summary, loopless } => {
+        Command::Fba { input, all, summary, loopless, geometric } => {
             let m = read(input, err)?;
-            let mut sol = m.fba()?;
+            let mut sol = if *geometric { m.geometric_fba().run()? } else { m.fba()? };
             if *loopless {
                 sol = m.remove_loops(&sol)?;
             }
