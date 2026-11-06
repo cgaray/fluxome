@@ -15,6 +15,9 @@
 //! for d in deletions.lethal(0.01) {
 //!     println!("{d} is essential");
 //! }
+//!
+//! let samples = model.sample(1000).fraction(0.9).run()?;
+//! println!("PGI {:.2} ± {:.2}", samples.mean("PGI")?, samples.std_dev("PGI")?);
 //! # Ok::<(), fluxome::Error>(())
 //! ```
 //!
@@ -24,7 +27,7 @@
 //!   fbc v1–v3; write Level 3 fbc); [`read`] and [`write()`] pick one by file
 //!   extension.
 //! - Analyses are methods of [`Model`]: [`Model::fba`], [`Model::pfba`],
-//!   [`Model::fva`], [`Model::deletions`].
+//!   [`Model::fva`], [`Model::deletions`], [`Model::sample`].
 //! - [`FluxProblem`]: the LP kept between solves, to change bounds or the
 //!   objective and re-solve from the last basis.
 //!
@@ -47,6 +50,7 @@ pub mod solver;
 pub use analysis::deletions::{Deletion, DeletionResult, Deletions};
 pub use analysis::fva::{Fva, FvaResult};
 pub use analysis::pfba::Pfba;
+pub use analysis::sampling::{Sampler, Samples};
 pub use build::ReactionMut;
 pub use check::{Check, Finding, QualityReport, Verdict};
 pub use error::Error;

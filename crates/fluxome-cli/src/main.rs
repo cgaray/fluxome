@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fluxome::{DeletionResult, Error, Model, QualityReport, Solution, Solver, Verdict};
+use fluxome::{DeletionResult, Error, Model, QualityReport, Samples, Solution, Solver, Verdict};
 use serde_json::{Map, Value, json};
 use style::{Align, Style, Table, fields, num, short};
 
@@ -120,6 +120,23 @@ enum Command {
         /// Predict mutants with ROOM (fewest changed fluxes; a MILP per deletion).
         #[arg(long)]
         room: bool,
+    },
+    /// Flux sampling: flux distributions drawn uniformly from the feasible space (OptGP).
+    Sample {
+        #[command(flatten)]
+        input: Input,
+        /// Number of samples.
+        #[arg(short = 'n', long = "samples", default_value_t = 1000)]
+        samples: usize,
+        /// Steps between kept samples.
+        #[arg(long, default_value_t = 100)]
+        thinning: usize,
+        /// Seed of the random walk; the same seed gives the same samples.
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        /// Keep the objective within this fraction of its optimum (default: unconstrained).
+        #[arg(long)]
+        fraction: Option<f64>,
     },
     /// Quality checks: balances, consistency, energy cycles, blocked
     /// reactions, annotations.
@@ -418,6 +435,62 @@ impl<W: Write> Out<W> {
         }
     }
 
+    fn samples(&mut self, m: &Model, s: &Samples, thinning: usize, seed: u64, fraction: Option<f64>) -> std::io::Result<()> {
+        let ids = s.reaction_ids();
+        match self.format {
+            Format::Json => {
+                let rows: Vec<&[f64]> = s.iter().collect();
+                writeln!(self.w, "{}", json!({"reactions": ids.iter().collect::<Vec<_>>(), "samples": rows}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "{}", ids.iter().collect::<Vec<_>>().join("\t"))?;
+                for v in s {
+                    let row: Vec<String> = v.iter().map(|x| x.to_string()).collect();
+                    writeln!(self.w, "{}", row.join("\t"))?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let st = self.style;
+                self.title(m, "")?;
+                writeln!(self.w)?;
+                let space = match fraction {
+                    Some(f) => format!("objective within {}% of the optimum", 100.0 * f),
+                    None => "whole feasible space".into(),
+                };
+                let rows = [
+                    ("samples", st.bold(&s.num_samples().to_string())),
+                    ("space", space),
+                    ("walk", format!("OptGP, thinning {thinning}, seed {seed}")),
+                ];
+                write!(self.w, "{}", fields(st, &rows))?;
+                writeln!(self.w)?;
+                let mut t = Table::new(&[
+                    ("reaction", Align::Left),
+                    ("mean", Align::Right),
+                    ("sd", Align::Right),
+                    ("5%", Align::Right),
+                    ("50%", Align::Right),
+                    ("95%", Align::Right),
+                ]);
+                let stat = |r: fluxome::Result<f64>| num(r.expect("a sampled reaction"));
+                for id in ids.iter() {
+                    let sd = s.std_dev(id).expect("a sampled reaction");
+                    let sd = if sd.abs() < 5e-5 { st.dim(&num(sd)) } else { num(sd) };
+                    t.row(vec![
+                        id.to_string(),
+                        stat(s.mean(id)),
+                        sd,
+                        stat(s.quantile(id, 0.05)),
+                        stat(s.quantile(id, 0.5)),
+                        stat(s.quantile(id, 0.95)),
+                    ]);
+                }
+                write!(self.w, "{}", t.render(st))
+            }
+        }
+    }
+
     fn deletions(
         &mut self,
         m: &Model,
@@ -541,6 +614,14 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 return Err("some checks failed".into());
             }
         }
+        Command::Sample { input, samples, thinning, seed, fraction } => {
+            let m = read(input, err)?;
+            let mut sampler = m.sample(*samples).thinning(*thinning).seed(*seed);
+            if let Some(f) = fraction {
+                sampler = sampler.fraction(*f);
+            }
+            out.samples(&m, &sampler.run()?, *thinning, *seed, *fraction)?;
+        }
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write(&m, path)?;
@@ -603,6 +684,7 @@ fn main() -> ExitCode {
         | Command::Fva { input, .. }
         | Command::Delete { input, .. }
         | Command::Check { input, .. }
+        | Command::Sample { input, .. }
         | Command::Convert { input, .. } => input.model.clone(),
     };
     let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };

@@ -5,7 +5,7 @@ Constraint-based metabolic modeling (FBA and friends) in Rust, on the pure-Rust 
 ```sh
 git config core.hooksPath .githooks       # once per clone: fmt + typos on commit, clippy on push
 cargo test --release                       # unit tests + tests/core.rs (e_coli_core, toy networks)
-cargo run --release -p fluxome-cli -- fba MODEL            # also info, pfba, fva, delete, convert
+cargo run --release -p fluxome-cli -- fba MODEL            # also info, pfba, fva, sample, delete, convert
 cargo run --release -p fluxome-cli -- delete MODEL --lethal
 mdbook serve book --open                                  # the user guide
 cargo run --release -p fluxome --example fva_bench -- MODEL   # warm vs cold LP timing
@@ -73,9 +73,10 @@ toy.maximize("export")?;
   - `fba()` → `Solution`, indexable by id;
   - `pfba()` → `Solution`, with `total_flux()`;
   - `fva()` → `FvaResult`;
-  - `deletions()` → `DeletionResult`, with `.reactions()`, `.only(..)`, `.pairs()` and `lethal(t)`.
+  - `deletions()` → `DeletionResult`, with `.reactions()`, `.only(..)`, `.pairs()` and `lethal(t)`;
+  - `sample(n)` → `Samples` (OptGP), with `.fraction(..)`, `.thinning(..)`, `.seed(..)`; indexable by id, with `mean`, `std_dev`, `quantile`.
 
-  Everything but `fba` is configured with builder methods before `.run()`. FVA and deletions run in parallel. The objective cutoff relaxes the optimum by a relative 1e-9, so that fraction = 1 stays feasible.
+  Everything but `fba` is configured with builder methods before `.run()`. FVA, deletions and sampling run in parallel. The objective cutoff relaxes the optimum by a relative 1e-9, so that fraction = 1 stays feasible.
 - **`FluxProblem` (`model.problem()`):** the LP kept between solves.
   - Rows are the mass balances followed by the constraints; columns are the reactions, then any added columns.
   - It warm-starts from the last basis. Adding rows or columns discards that basis, because feasible accepts only a basis of the same shape.

@@ -10,6 +10,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 - Gene-reaction rules.
 - Linear constraints beyond mass balance.
 - FBA, pFBA, FVA, single and double gene/reaction deletions; warm-started and parallel.
+- Flux sampling (OptGP), parallel and reproducible.
 - The `fluxome` command.
 - Linear MOMA and ROOM, alone and in deletion scans.
 - Pluggable LP solvers: feasible, HiGHS, or any `LpSolver`.
@@ -25,7 +26,7 @@ Priorities come from the [capability survey](design/capabilities.md) and from wh
 
 | Area | Methods |
 |---|---|
-| Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE, gap-filling, flux sampling |
+| Analyses | loopless FBA (MILP), geometric FBA, phenotype phase planes, minimal media, FASTCORE, gap-filling |
 | Expression data | iMAT; E-Flux2 and SPOT as linear variants |
 | Model files | COBRA Toolbox `.mat` (with coupling constraints), RAVEN YAML |
 | Quality and reproducibility | FROG reports, annotation and SBO checks |
