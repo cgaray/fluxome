@@ -62,9 +62,18 @@ pub(crate) fn cycle_free(p: &mut FluxProblem, model: &Model, v: &[f64], also_fix
         // the solution's own rounding can make exactly fixed fluxes
         // infeasible: allow them that rounding
         Err(e) if e.is_infeasible() => {
+            // relative to the largest flux: cycles at 1e6 leave mass-balance
+            // errors far above 1e-9 of a small exchange flux
+            let scale = v.iter().fold(1.0_f64, |m, x| m.max(x.abs()));
+            let tol = 1e-9 * scale;
             for j in fixed {
-                let tol = 1e-9 * v[j].abs().max(1.0);
                 p.set_column_bounds(j, v[j] - tol, v[j] + tol);
+            }
+            for (j, r) in model.reactions.iter().enumerate() {
+                let (lo, hi) = p.column_bounds(j);
+                if !(r.is_boundary() || r.objective_coefficient != 0.0 || also_fixed == Some(j)) {
+                    p.set_column_bounds(j, lo - tol * f64::from(lo < 0.0), hi + tol * f64::from(hi > 0.0));
+                }
             }
             p.solve()
         }
@@ -109,17 +118,26 @@ pub(crate) fn cyclic_reactions(model: &Model, solver: Option<Solver>) -> Result<
 /// Only reactions in `cyclic` get the constraints: every cycle lies within
 /// the reactions that can carry flux with all exchanges closed, so the loop
 /// law on those alone excludes every cycle (as in LLC, Chan et al. 2017).
-pub(crate) fn loopless_problem(model: &Model, cyclic: &[bool], solver: Option<Solver>) -> Result<FluxProblem, Error> {
+///
+/// `reach` gives each reaction's flux range where it is known (e.g. from
+/// FVA): the big-M rows use it instead of the model's bounds, which keeps
+/// them exact and tight. Ranges that are infinite fall back to 1e7.
+pub(crate) fn loopless_problem(
+    model: &Model,
+    cyclic: &[bool],
+    reach: &[(f64, f64)],
+    solver: Option<Solver>,
+) -> Result<FluxProblem, Error> {
     let mut p = problem_for(model, solver)?;
     let mu: Vec<usize> = (0..model.num_metabolites()).map(|_| p.add_column(.., 0.0).index()).collect();
-    let big = |b: f64| b.clamp(-1e4, 1e4);
+    let big = |b: f64| b.clamp(-1e7, 1e7);
     for (j, r) in model.reactions.iter().enumerate() {
         if r.is_boundary() || !cyclic[j] {
             continue;
         }
         let a = p.add_column(0.0..=1.0, 0.0).index();
         p.set_integer(a, true);
-        let (lb, ub) = (big(r.lower_bound), big(r.upper_bound));
+        let (lb, ub) = (big(reach[j].0.max(r.lower_bound)), big(reach[j].1.min(r.upper_bound)));
         // v <= ub a  and  v >= lb (1 - a)
         p.add_row(&[(j, 1.0), (a, -ub.max(0.0))], ..=0.0);
         p.add_row(&[(j, 1.0), (a, lb.min(0.0))], lb.min(0.0)..);

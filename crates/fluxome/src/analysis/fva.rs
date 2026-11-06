@@ -158,7 +158,12 @@ fn loopless_extremes(
                 Err(e) => return Err(e),
             };
             let z = sol.objective;
-            let clean = cycle_free(cff, model, &sol.fluxes, None)?;
+            // if removing cycles fails numerically, the MILP settles it
+            let clean = match cycle_free(cff, model, &sol.fluxes, None) {
+                Ok(c) => c,
+                Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok(None),
+                Err(e) => return Err(e),
+            };
             Ok(((clean.fluxes[j] - z).abs() <= 1e-7 * z.abs().max(1.0)).then_some(z))
         },
     )
@@ -167,21 +172,58 @@ fn loopless_extremes(
     let pending: Vec<usize> = (0..tasks.len()).filter(|&k| first[k].is_none()).collect();
     let mut out: Vec<f64> = first.iter().map(|z| z.unwrap_or(f64::NAN)).collect();
     if !pending.is_empty() {
-        let mut milp = loopless_problem(model, &cyclic, solver)?;
-        if fraction > 0.0 && optimum.is_finite() {
-            keep_optimum(&mut milp, optimum, fraction)?;
-        }
-        let solved = par_map(&milp, &pending, |milp, &k| -> Result<f64, Error> {
-            let (j, maximize) = tasks[k];
-            milp.set_column_objective(&[(j, 1.0)], maximize);
-            match milp.solve() {
-                Ok(s) => Ok(s.objective),
-                Err(e) if e.is_unbounded() => Ok(if maximize { f64::INFINITY } else { f64::NEG_INFINITY }),
-                Err(e) => Err(e),
+        // the plain ranges of the cyclic reactions bound their loopless
+        // ones, so they cap the big-Ms
+        let cyclic_ids: Vec<usize> = (0..model.num_reactions()).filter(|&j| cyclic[j]).collect();
+        let mut range: Vec<(f64, f64)> = model.reactions.iter().map(|r| (r.lower_bound, r.upper_bound)).collect();
+        if !cyclic_ids.is_empty() {
+            let mut fva = model.fva().fraction(fraction).reactions(cyclic_ids.iter().copied());
+            if let Some(s) = solver {
+                fva = fva.solver(s);
             }
-        });
-        for (&k, z) in pending.iter().zip(solved) {
-            out[k] = z?;
+            let plain = fva.run()?;
+            for (&j, &(lo, hi)) in plain.reactions.iter().zip(&plain.ranges) {
+                let pad = |x: f64| 1e-6 * x.abs().max(1.0);
+                range[j] = (lo - pad(lo), hi + pad(hi));
+            }
+        }
+        // Cycles reach the bounds, so those ranges are often +-1e6, and
+        // big-Ms that large make the MILP numerically fragile. Start from a
+        // cap of 1e4 on the cyclic fluxes and raise it 100-fold for every
+        // task whose solution presses against it, until none does or the cap
+        // reaches the ranges.
+        let mut cap = 1e4;
+        let mut todo = pending.clone();
+        while !todo.is_empty() {
+            let reach: Vec<(f64, f64)> = range.iter().map(|&(lo, hi)| (lo.max(-cap), hi.min(cap))).collect();
+            let mut milp = loopless_problem(model, &cyclic, &reach, solver)?;
+            if fraction > 0.0 && optimum.is_finite() {
+                keep_optimum(&mut milp, optimum, fraction)?;
+            }
+            let capped: Vec<bool> = range.iter().map(|&(lo, hi)| lo < -cap || hi > cap).collect();
+            let solved = par_map(&milp, &todo, |milp, &k| -> Result<(f64, bool), Error> {
+                let (j, maximize) = tasks[k];
+                milp.set_column_objective(&[(j, 1.0)], maximize);
+                match milp.solve() {
+                    Ok(s) => {
+                        let presses =
+                            (0..model.num_reactions()).any(|i| cyclic[i] && capped[i] && s.fluxes[i].abs() >= 0.999 * cap);
+                        Ok((s.objective, presses))
+                    }
+                    Err(e) if e.is_unbounded() => Ok((if maximize { f64::INFINITY } else { f64::NEG_INFINITY }, false)),
+                    Err(e) => Err(e),
+                }
+            });
+            let mut again = Vec::new();
+            for (&k, r) in todo.iter().zip(solved) {
+                let (z, presses) = r?;
+                out[k] = z;
+                if presses && cap < 1e7 {
+                    again.push(k);
+                }
+            }
+            todo = again;
+            cap *= 100.0;
         }
     }
     Ok(out)

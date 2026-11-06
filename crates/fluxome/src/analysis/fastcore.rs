@@ -61,7 +61,8 @@ impl Model {
     /// FASTCORE: the ids of a small consistent subnetwork containing the
     /// `core` reactions. `self` should be consistent (see
     /// [`Model::fastcc`]); core reactions that can't carry flux are an
-    /// error.
+    /// error. Forced fluxes (positive lower bounds) are relaxed to 0, as the
+    /// method requires.
     pub fn fastcore<K: Key>(&self, core: impl IntoIterator<Item = K>) -> Fastcore<'_> {
         let core = core.into_iter().map(|k| self.require_reaction(k)).collect();
         Fastcore { model: self, core, epsilon: 1e-4, solver: None }
@@ -82,6 +83,24 @@ impl Fastcc<'_> {
     }
 
     pub fn run(self) -> Result<Vec<String>, Error> {
+        let m = self.model;
+        match self.fast() {
+            // LP-7 assumes zero flux is feasible (its z_j <= v_j forces
+            // v_j >= 0). With forced fluxes (a biomass or maintenance lower
+            // bound) it can be infeasible; FVA is exact then.
+            Err(e) if e.is_infeasible() && !zero_feasible(m) => {
+                let mut fva = m.fva().fraction(0.0);
+                if let Some(s) = self.solver {
+                    fva = fva.solver(s);
+                }
+                let ranges = fva.run()?;
+                Ok(ranges.iter().filter(|(_, lo, hi)| *lo < -TINY || *hi > TINY).map(|(id, _, _)| id.to_string()).collect())
+            }
+            r => r,
+        }
+    }
+
+    fn fast(&self) -> Result<Vec<String>, Error> {
         let m = self.model;
         let mut lps = Lps::new(m, self.epsilon, self.solver)?;
         let n = m.num_reactions();
@@ -150,7 +169,24 @@ impl Fastcore<'_> {
     }
 
     pub fn run(self) -> Result<Vec<String>, Error> {
-        let m = self.model;
+        // like the paper, FASTCORE needs zero flux to be feasible: forced
+        // fluxes (a biomass or maintenance lower bound) are relaxed to 0
+        let relaxed;
+        let m = if zero_feasible(self.model) {
+            self.model
+        } else {
+            let mut r = self.model.clone();
+            for x in &mut r.reactions {
+                x.lower_bound = x.lower_bound.min(0.0);
+                x.upper_bound = x.upper_bound.max(0.0);
+            }
+            for c in &mut r.constraints {
+                c.lower_bound = c.lower_bound.min(0.0);
+                c.upper_bound = c.upper_bound.max(0.0);
+            }
+            relaxed = r;
+            &relaxed
+        };
         let core: BTreeSet<usize> = self.core?.into_iter().collect();
         let n = m.num_reactions();
         let mut lps = Lps::new(m, self.epsilon, self.solver)?;
@@ -270,7 +306,7 @@ impl<'a> Lps<'a> {
             return Ok(BTreeSet::new());
         }
         self.lp7.set_column_objective(&objective, true);
-        let sol = self.lp7.solve()?;
+        let sol = solve_feasible(&mut self.lp7)?;
         Ok((0..n).filter(|&j| sol.fluxes[j].abs() >= 0.99 * e).collect())
     }
 
@@ -308,7 +344,7 @@ impl<'a> Lps<'a> {
         }
         let objective: Vec<(usize, f64)> = penalized.iter().map(|&j| (self.t[j], 1.0)).collect();
         self.lp9.set_column_objective(&objective, false);
-        let sol = self.lp9.solve();
+        let sol = solve_feasible(&mut self.lp9);
         for (&(j, ..), (lb, ub)) in forced.iter().zip(saved) {
             self.lp9.set_column_bounds(j, lb, ub);
         }
@@ -324,7 +360,7 @@ impl<'a> Lps<'a> {
     fn max_flux(&mut self, j: usize, forward: bool) -> Result<(f64, BTreeSet<usize>), Error> {
         let n = self.model.num_reactions();
         self.lp9.set_column_objective(&[(j, 1.0)], forward);
-        let sol = match self.lp9.solve() {
+        let sol = match solve_feasible(&mut self.lp9) {
             Ok(s) => s,
             Err(e) if e.is_unbounded() => return Ok((f64::INFINITY, [j].into())),
             Err(e) => return Err(e),
@@ -333,4 +369,25 @@ impl<'a> Lps<'a> {
         let support = if reach > TINY { (0..n).filter(|&k| sol.fluxes[k].abs() > TINY).collect() } else { BTreeSet::new() };
         Ok((reach, support))
     }
+}
+
+/// Solves an LP that is feasible by construction (LP-7 and LP-9 always
+/// have the plain flux distributions of the model). A verdict of
+/// infeasibility is then numerical, typically from a warm start on a badly
+/// scaled model, so it is retried from scratch.
+fn solve_feasible(p: &mut FluxProblem) -> Result<crate::Solution, Error> {
+    match p.solve() {
+        Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => {
+            p.clear_basis();
+            p.solve()
+        }
+        r => r,
+    }
+}
+
+/// Whether every flux being zero satisfies the bounds and constraints, as
+/// FASTCC's and FASTCORE's LPs assume.
+fn zero_feasible(m: &Model) -> bool {
+    m.reactions.iter().all(|r| r.lower_bound <= 0.0 && r.upper_bound >= 0.0)
+        && m.constraints.iter().all(|c| c.lower_bound <= 0.0 && c.upper_bound >= 0.0)
 }

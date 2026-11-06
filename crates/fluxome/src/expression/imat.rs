@@ -169,8 +169,11 @@ impl Imat<'_> {
             let ranges = fva.run()?;
             for (&j, &(lo, hi)) in ranges.reactions.iter().zip(&ranges.ranges) {
                 let (lb, ub) = reach[j];
-                // a little slack, so rounding doesn't cut off the extremes
-                let (lo, hi) = (lo - 1e-9 * lo.abs().max(1.0), hi + 1e-9 * hi.abs().max(1.0));
+                // ends within solver tolerance of 0 are 0, and the others get
+                // a relative slack so rounding doesn't cut them off; values
+                // like 1e-9 would make coefficients below every tolerance
+                let snap = |x: f64, widen: f64| if x.abs() < 1e-6 { 0.0 } else { x + widen * 1e-7 * x.abs() };
+                let (lo, hi) = (snap(lo, -1.0), snap(hi, 1.0));
                 reach[j] = (lb.max(lo).min(ub), ub.min(hi).max(lb));
                 p.set_column_bounds(j, reach[j].0, reach[j].1);
             }

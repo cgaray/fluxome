@@ -259,12 +259,25 @@ impl LpSolver for HighsLp {
     fn solve(&mut self) -> Result<LpSolution, Error> {
         let (n, m) = (self.num_columns(), self.num_rows());
         let mip = self.mirror.integer.iter().any(|&b| b);
+        let hot = self.mirror.basis.is_some();
         // SAFETY: valid instance.
-        let run = unsafe { Highs_run(self.ptr) };
+        let mut run = unsafe { Highs_run(self.ptr) };
+        let mut status = unsafe { Highs_getModelStatus(self.ptr) };
+        // a hot start that doesn't end at an optimum (an error, an unknown
+        // status, or a verdict of infeasibility) is confirmed from scratch:
+        // on badly scaled models the hot start can mislead HiGHS
+        let limits = [MODEL_STATUS_REACHED_TIME_LIMIT, MODEL_STATUS_REACHED_ITERATION_LIMIT, MODEL_STATUS_REACHED_INTERRUPT];
+        if hot && (run == STATUS_ERROR || (status != MODEL_STATUS_OPTIMAL && !limits.contains(&status))) {
+            // SAFETY: valid instance.
+            unsafe {
+                Highs_clearSolver(self.ptr);
+                run = Highs_run(self.ptr);
+                status = Highs_getModelStatus(self.ptr);
+            }
+        }
         if run == STATUS_ERROR {
             return Err(Error::Solver("HiGHS failed".into()));
         }
-        let status = unsafe { Highs_getModelStatus(self.ptr) };
         let mut optimal = true;
         match status {
             MODEL_STATUS_OPTIMAL => {}
