@@ -44,10 +44,10 @@ jobs:
     name: fmt + clippy + docs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
@@ -72,7 +72,7 @@ jobs:
       run:
         working-directory: .
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crate-ci/typos@v1
 
   test:
@@ -83,10 +83,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
@@ -127,16 +127,16 @@ jobs:
     name: MSRV (1.88)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
           token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
           path: glpk-rs
-      - uses: dtolnay/rust-toolchain@1.88
+      - uses: dtolnay/rust-toolchain@1.120
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fluxome
@@ -147,10 +147,10 @@ jobs:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
           ref: ${{ vars.FEASIBLE_REF || 'main' }}
