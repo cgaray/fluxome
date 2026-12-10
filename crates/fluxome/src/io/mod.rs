@@ -1,5 +1,5 @@
 //! Model files: COBRA JSON ([`json`]), SBML ([`sbml`]) and COBRA Toolbox
-//! MATLAB files ([`mat`]). [`read`] and [`write`] also take gzipped files,
+//! MATLAB files ([`mat`]). [`read()`] and [`write()`] also take gzipped files,
 //! such as BiGG's `.xml.gz`, by a trailing `.gz`.
 
 pub mod json;
