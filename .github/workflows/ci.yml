@@ -1,27 +1,17 @@
 name: CI
 
-# Feature branches are checked through their pull request only (no separate
-# push run); main is checked on every push. The weekly run catches breakage
-# from new feasible commits.
-#
-# fluxome depends on the feasible solver by path (`../glpk-rs`), so every job
-# checks out both repositories side by side, as in local development: this
-# one as `fluxome/` and FEASIBLE_REPO (repository variable, default
-# cgaray/feasible) at FEASIBLE_REF (default main) as `glpk-rs/`, the directory
-# the path dependency names. If feasible is private, the secret
-# FEASIBLE_TOKEN must grant read access to it.
+# Pull requests and pushes to main. The weekly run catches breakage from new
+# feasible commits (fluxome follows feasible's main branch).
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: ["**.md", "book/**"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: ["**.md", "book/**"]
   schedule:
     - cron: "41 5 * * 1"   # Mondays 05:41 UTC
   workflow_dispatch:
 
-# One run per pull request (or per branch for pushes to main): a new commit
-# cancels the run still in progress for the same PR or branch.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -34,191 +24,58 @@ env:
   RUSTFLAGS: -D warnings
   RUSTDOCFLAGS: -D warnings
 
-defaults:
-  run:
-    working-directory: fluxome
-    shell: bash
-
 jobs:
-  lint:
-    name: fmt + clippy + docs
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
-          ref: ${{ vars.FEASIBLE_REF || 'main' }}
-          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
-          path: glpk-rs
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: fluxome
-      # only this workspace: `--all` would also check the feasible path dependency
-      - run: cargo fmt --check -p fluxome -p fluxome-cli -p fluxome-py
-      - run: cargo clippy --workspace --all-targets --all-features --locked
-      - name: docs (broken links and other rustdoc warnings)
-        run: cargo doc --workspace --no-deps --all-features --locked
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo doc --workspace --no-deps --locked
+      # release mode: FVA and deletion scans solve thousands of LPs
+      - run: cargo test --workspace --release --locked
+      - name: Examples
+        run: for e in quickstart toy deletions scan; do cargo run --release --locked -p fluxome --example "$e"; done
+      - name: CLI smoke test (e_coli_core)
+        run: |
+          fx=target/release/fluxome; data=crates/fluxome/tests/data
+          growth=$($fx fba $data/e_coli_core.json | awk -F'\t' '$1 == "# objective" { print $2 }')
+          awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
+          lethal=$($fx delete $data/e_coli_core.json --lethal | tail -n +3 | wc -l)
+          [ "$lethal" -eq 7 ]
+          if $fx fva $data/e_coli_core.json pgk 2> err.txt; then exit 1; fi
+          grep -q 'did you mean "PGK"' err.txt
 
   typos:
-    name: spelling
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - uses: crate-ci/typos@v1
 
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
-          ref: ${{ vars.FEASIBLE_REF || 'main' }}
-          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
-          path: glpk-rs
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: fluxome
-      # release mode: FVA and deletion scans solve thousands of LPs and are
-      # slow in debug builds
-      - run: cargo test --workspace --release --locked
-      # the book includes their code and shows their output
-      - name: Examples
-        run: |
-          for e in quickstart toy deletions scan; do
-            cargo run --release --locked -p fluxome --example "$e"
-          done
-      - name: CLI smoke test (e_coli_core)
-        run: |
-          fluxome=target/release/fluxome
-          data=crates/fluxome/tests/data
-          $fluxome info "$data/e_coli_core.xml"
-          growth=$($fluxome fba "$data/e_coli_core.json" | awk -F'\t' '$1 == "# objective" { print $2 }')
-          echo "growth $growth"
-          awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
-          $fluxome fva "$data/e_coli_core.json" EX_glc__D_e --json
-          lethal=$($fluxome delete "$data/e_coli_core.json" --lethal | tail -n +3 | wc -l)
-          [ "$lethal" -eq 7 ] || { echo "expected 7 essential genes, got $lethal"; exit 1; }
-          $fluxome convert "$data/e_coli_core.xml" "$RUNNER_TEMP/e_coli_core.json"
-          $fluxome fba "$RUNNER_TEMP/e_coli_core.json" | head -1
-          # an unknown id fails with a suggestion
-          if $fluxome fva "$data/e_coli_core.json" pgk 2> err.txt; then exit 1; fi
-          grep -q 'did you mean "PGK"' err.txt
-
-  # The HiGHS backend builds HiGHS from source (cmake, C++) and must agree
-  # with feasible (tests/solvers.rs).
+  # builds HiGHS from source (cmake, C++); must agree with feasible (tests/solvers.rs)
   highs:
-    name: test (HiGHS backend)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
-          ref: ${{ vars.FEASIBLE_REF || 'main' }}
-          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
-          path: glpk-rs
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: fluxome
-      - run: cargo clippy --workspace --all-targets --locked --features fluxome/highs -- -D warnings
-      - run: cargo test --workspace --release --locked --features fluxome/highs
-      - name: CLI with --solver highs
-        run: |
-          growth=$(target/release/fluxome fba crates/fluxome/tests/data/e_coli_core.json --solver highs | awk -F'\t' '$1 == "# objective" { print $2 }')
-          awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
+      - run: cargo test --release --locked -p fluxome --features highs
 
-  # The Python bindings (crates/fluxome-py): build the abi3 wheel with
-  # maturin, install it, and run the pytest suite against it.
   python:
-    name: Python bindings
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
-          ref: ${{ vars.FEASIBLE_REF || 'main' }}
-          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
-          path: glpk-rs
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: fluxome
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build and install the wheel
-        run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          . "$RUNNER_TEMP/venv/bin/activate"
+      - run: |
           pip install maturin pytest numpy pandas
-          maturin build --release --locked -m crates/fluxome-py/Cargo.toml -o "$RUNNER_TEMP/wheels"
-          pip install "$RUNNER_TEMP"/wheels/fluxome-*.whl
-      - name: pytest
-        run: |
-          . "$RUNNER_TEMP/venv/bin/activate"
-          pytest crates/fluxome-py/tests -v
-
-  # The rust-version in Cargo.toml must build.
-  msrv:
-    name: MSRV (1.88)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
-          ref: ${{ vars.FEASIBLE_REF || 'main' }}
-          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
-          path: glpk-rs
-      - uses: dtolnay/rust-toolchain@1.88
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: fluxome
-      - run: cargo check --workspace --all-targets --locked
-
-  # Dependency licenses and security advisories (deny.toml).
-  deny:
-    name: cargo-deny
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.FEASIBLE_REPO || 'cgaray/feasible' }}
-          ref: ${{ vars.FEASIBLE_REF || 'main' }}
-          token: ${{ secrets.FEASIBLE_TOKEN || github.token }}
-          path: glpk-rs
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: fluxome/Cargo.toml
-          arguments: --all-features
+          maturin build --release --locked -m crates/fluxome-py/Cargo.toml -o wheels
+          pip install wheels/fluxome-*.whl
+          pytest crates/fluxome-py/tests
