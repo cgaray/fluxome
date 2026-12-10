@@ -173,6 +173,18 @@ impl LpSolver for FeasibleLp {
         self.keep_incumbent = keep;
     }
 
+    fn set_mip_start(&mut self, start: &[(usize, f64)]) {
+        // feasible takes a full vector, fixes its integer values and solves
+        // the LP for the rest, so the continuous values given don't matter
+        self.options.mip_start = (!start.is_empty()).then(|| {
+            let mut values = vec![0.0; self.lp.num_vars()];
+            for &(j, v) in start {
+                values[j] = v;
+            }
+            values
+        });
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }

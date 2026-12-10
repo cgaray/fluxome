@@ -343,6 +343,16 @@ impl LpSolver for HighsLp {
         self.mirror.keep_incumbent = keep;
     }
 
+    fn set_mip_start(&mut self, start: &[(usize, f64)]) {
+        if start.is_empty() {
+            return;
+        }
+        let idx: Vec<HighsInt> = start.iter().map(|t| t.0 as HighsInt).collect();
+        let val: Vec<f64> = start.iter().map(|t| t.1).collect();
+        // SAFETY: index and value arrays have the same length.
+        unsafe { Highs_setSparseSolution(self.ptr, idx.len() as HighsInt, idx.as_ptr(), val.as_ptr()) };
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }

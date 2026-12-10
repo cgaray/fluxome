@@ -127,8 +127,9 @@ pub(crate) fn loopless_problem(
     cyclic: &[bool],
     reach: &[(f64, f64)],
     solver: Option<Solver>,
-) -> Result<FluxProblem, Error> {
+) -> Result<(FluxProblem, Vec<(usize, usize)>), Error> {
     let mut p = problem_for(model, solver)?;
+    let mut indicators = Vec::new();
     let mu: Vec<usize> = (0..model.num_metabolites()).map(|_| p.add_column(.., 0.0).index()).collect();
     let big = |b: f64| b.clamp(-1e7, 1e7);
     for (j, r) in model.reactions.iter().enumerate() {
@@ -137,6 +138,7 @@ pub(crate) fn loopless_problem(
         }
         let a = p.add_column(0.0..=1.0, 0.0).index();
         p.set_integer(a, true);
+        indicators.push((j, a));
         let (lb, ub) = (big(reach[j].0.max(r.lower_bound)), big(reach[j].1.min(r.upper_bound)));
         // v <= ub a  and  v >= lb (1 - a)
         p.add_row(&[(j, 1.0), (a, -ub.max(0.0))], ..=0.0);
@@ -146,5 +148,5 @@ pub(crate) fn loopless_problem(
         terms.push((a, 1001.0));
         p.add_row(&terms, 1.0..=1000.0);
     }
-    Ok(p)
+    Ok((p, indicators))
 }

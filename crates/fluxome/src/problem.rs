@@ -264,6 +264,12 @@ impl FluxProblem {
         self.lp.set_keep_incumbent(keep);
     }
 
+    /// A known solution, as `(column, value)` pairs, to start the next MILP
+    /// search from: at least the integer columns. Empty clears it.
+    pub fn set_mip_start(&mut self, start: &[(usize, f64)]) {
+        self.lp.set_mip_start(start);
+    }
+
     /// Forgets the warm-start basis, so the next solve starts cold.
     pub fn clear_basis(&mut self) {
         self.lp.clear_basis();

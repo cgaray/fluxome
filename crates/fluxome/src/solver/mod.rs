@@ -178,6 +178,11 @@ pub trait LpSolver: Send + Sync + fmt::Debug {
     /// solution (marked not optimal) instead of an error. Backends without
     /// incumbents can ignore this.
     fn set_keep_incumbent(&mut self, _keep: bool) {}
+    /// A known solution to start the next MILP search from, as sparse
+    /// `(column, value)` pairs; at least the integer columns should be
+    /// given, and the solver completes the rest. Empty clears it. Backends
+    /// without MIP starts can ignore this.
+    fn set_mip_start(&mut self, _start: &[(usize, f64)]) {}
 
     /// For backend-specific settings; see [`crate::FluxProblem::backend_mut`].
     fn as_any_mut(&mut self) -> &mut dyn Any;

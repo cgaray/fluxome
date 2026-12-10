@@ -139,53 +139,56 @@ fn loopless_extremes(
 ) -> Result<Vec<f64>, Error> {
     let cyclic = cyclic_reactions(model, solver)?;
     let cff = problem_for(model, solver)?;
-    let first: Vec<Option<f64>> = par_map_with(
+    // each task's loopless extreme, if settled, or else a loopless solution
+    // to start its MILP from
+    type First = (Option<f64>, Option<Vec<f64>>);
+    let first: Vec<First> = par_map_with(
         || (p.clone(), cff.clone()),
         tasks,
-        |(p, cff), &(j, maximize)| -> Result<Option<f64>, Error> {
+        |(p, cff), &(j, maximize)| -> Result<First, Error> {
             p.set_column_objective(&[(j, 1.0)], maximize);
             if !cyclic[j] {
                 // no cycle runs through j, so removing cycles can't change it
                 return match p.optimize() {
-                    Ok(z) => Ok(Some(z)),
-                    Err(e) if e.is_unbounded() => Ok(None),
+                    Ok(z) => Ok((Some(z), None)),
+                    Err(e) if e.is_unbounded() => Ok((None, None)),
                     Err(e) => Err(e),
                 };
             }
             let sol = match p.solve() {
                 Ok(s) => s,
-                Err(e) if e.is_unbounded() => return Ok(None),
+                Err(e) if e.is_unbounded() => return Ok((None, None)),
                 Err(e) => return Err(e),
             };
             let z = sol.objective;
             // if removing cycles fails numerically, the MILP settles it
             let clean = match cycle_free(cff, model, &sol.fluxes, None) {
                 Ok(c) => c,
-                Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok(None),
+                Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok((None, None)),
                 Err(e) => return Err(e),
             };
             let at = |v: &[f64]| (v[j] - z).abs() <= 1e-7 * z.abs().max(1.0);
             if at(&clean.fluxes) {
-                return Ok(Some(z));
+                return Ok((Some(z), None));
             }
             // removing every cycle moved j, but a loopless solution may still
             // reach z: hold j there, remove the other cycles, and check that
             // what is left has no cycle through j either
             let held = match cycle_free(cff, model, &sol.fluxes, Some(j)) {
                 Ok(h) => h,
-                Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok(None),
+                Err(e) if e.is_infeasible() || matches!(e, Error::Solver(_)) => return Ok((None, Some(clean.fluxes))),
                 Err(e) => return Err(e),
             };
             Ok(match cycle_free(cff, model, &held.fluxes, None) {
-                Ok(again) if at(&again.fluxes) => Some(z),
-                _ => None,
+                Ok(again) if at(&again.fluxes) => (Some(z), None),
+                _ => (None, Some(clean.fluxes)),
             })
         },
     )
     .into_iter()
     .collect::<Result<_, _>>()?;
-    let pending: Vec<usize> = (0..tasks.len()).filter(|&k| first[k].is_none()).collect();
-    let mut out: Vec<f64> = first.iter().map(|z| z.unwrap_or(f64::NAN)).collect();
+    let pending: Vec<usize> = (0..tasks.len()).filter(|&k| first[k].0.is_none()).collect();
+    let mut out: Vec<f64> = first.iter().map(|z| z.0.unwrap_or(f64::NAN)).collect();
     if !pending.is_empty() {
         // the plain ranges of the cyclic reactions bound their loopless
         // ones, so they cap the big-Ms
@@ -211,7 +214,7 @@ fn loopless_extremes(
         let mut todo = pending.clone();
         while !todo.is_empty() {
             let reach: Vec<(f64, f64)> = range.iter().map(|&(lo, hi)| (lo.max(-cap), hi.min(cap))).collect();
-            let mut milp = loopless_problem(model, &cyclic, &reach, solver)?;
+            let (mut milp, indicators) = loopless_problem(model, &cyclic, &reach, solver)?;
             if fraction > 0.0 && optimum.is_finite() {
                 keep_optimum(&mut milp, optimum, fraction)?;
             }
@@ -219,6 +222,17 @@ fn loopless_extremes(
             let solved = par_map(&milp, &todo, |milp, &k| -> Result<(f64, bool), Error> {
                 let (j, maximize) = tasks[k];
                 milp.set_column_objective(&[(j, 1.0)], maximize);
+                // start from the loopless solution CycleFreeFlux found: its
+                // directions fix the indicators, and the solver completes
+                // the potentials
+                match &first[k].1 {
+                    Some(v) if v.iter().all(|x| x.abs() < 0.999 * cap) => {
+                        let mut start: Vec<(usize, f64)> = v.iter().copied().enumerate().collect();
+                        start.extend(indicators.iter().map(|&(i, a)| (a, if v[i] > 1e-9 { 1.0 } else { 0.0 })));
+                        milp.set_mip_start(&start);
+                    }
+                    _ => milp.set_mip_start(&[]),
+                }
                 match milp.solve() {
                     Ok(s) => {
                         let presses =
