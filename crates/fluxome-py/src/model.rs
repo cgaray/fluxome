@@ -92,6 +92,12 @@ fn check_bounds(id: &str, lower: f64, upper: f64) -> PyResult<()> {
     Ok(())
 }
 
+/// The error for a change while another thread is using the model; a
+/// running analysis releases the GIL but keeps the model borrowed.
+fn busy(_: impl std::fmt::Debug) -> PyErr {
+    PyRuntimeError::new_err("the model is in use by another thread (e.g. a running analysis); change it after that finishes")
+}
+
 /// Ids from a str, a handle, or an iterable of them.
 pub(crate) fn ids_arg(obj: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     if let Some(id) = single_id(obj) {
@@ -240,7 +246,7 @@ impl PyModel {
         subsystem: Option<String>,
         objective: Option<f64>,
     ) -> PyResult<PyReaction> {
-        let mut this = slf.borrow_mut();
+        let mut this = slf.try_borrow_mut().map_err(busy)?;
         let m = &mut this.inner;
         // validate everything first, so that a bad argument adds nothing
         if m.reaction_index(id).is_some() {
@@ -292,10 +298,10 @@ impl PyModel {
         self.copy()
     }
 
-    fn __enter__(slf: Bound<'_, Self>) -> Bound<'_, Self> {
+    fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
         let copy = slf.borrow().inner.clone();
-        slf.borrow_mut().saved.push(copy);
-        slf
+        slf.try_borrow_mut().map_err(busy)?.saved.push(copy);
+        Ok(slf)
     }
 
     #[pyo3(signature = (*_args))]
@@ -1152,7 +1158,7 @@ impl PyReaction {
     }
 
     fn write<R>(&self, py: Python<'_>, f: impl FnOnce(&mut Model, usize) -> PyResult<R>) -> PyResult<R> {
-        let mut m = self.model.borrow_mut(py);
+        let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let j = locate(m.inner.reaction_ids(), &self.id, self.index, "reaction")?;
         f(&mut m.inner, j)
     }
@@ -1355,7 +1361,7 @@ impl PyMetabolite {
     }
 
     fn write(&self, py: Python<'_>, f: impl FnOnce(&mut fluxome::Metabolite)) -> PyResult<()> {
-        let mut m = self.model.borrow_mut(py);
+        let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let i = locate(m.inner.metabolite_ids(), &self.id, self.index, "metabolite")?;
         f(&mut m.inner.metabolites[i]);
         Ok(())
@@ -1471,7 +1477,7 @@ impl PyGene {
 
     #[setter]
     fn set_name(&self, py: Python<'_>, name: String) -> PyResult<()> {
-        let mut m = self.model.borrow_mut(py);
+        let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let g = locate(m.inner.gene_ids(), &self.id, self.index, "gene")?;
         m.inner.genes[g].name = name;
         Ok(())
