@@ -223,6 +223,15 @@ class Model:
         alternatives: int,
         solver: Optional[_Solver] = None,
     ) -> list[Medium]: ...
+    @overload
+    def minimal_medium(
+        self,
+        growth: float,
+        minimize_components: bool,
+        alternatives: int,
+        *,
+        solver: Optional[_Solver] = None,
+    ) -> list[Medium]: ...
     def gapfill(
         self,
         universal: Model,
@@ -259,7 +268,7 @@ class Solution:
     @property
     def objective(self) -> float: ...
     @property
-    def status(self) -> Literal["optimal"]: ...
+    def status(self) -> Literal["optimal", "feasible"]: ...
     @property
     def fluxes(self) -> dict[str, float]: ...
     @property

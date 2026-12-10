@@ -96,7 +96,8 @@ impl Dfba<'_> {
 
     pub fn run(self) -> Result<DfbaRun, Error> {
         let m = self.model;
-        if !(self.step > 0.0 && self.until >= 0.0 && self.biomass > 0.0) {
+        let finite = [self.step, self.until, self.biomass].iter().all(|x| x.is_finite());
+        if !(finite && self.step > 0.0 && self.until >= 0.0 && self.biomass > 0.0) {
             return Err(Error::Model("dFBA needs a positive step and biomass and a nonnegative end time".into()));
         }
         let mut tracked = Vec::with_capacity(self.tracked.len());
@@ -105,8 +106,8 @@ impl Dfba<'_> {
             if !m.reactions[j].is_boundary() {
                 return Err(Error::Model(format!("{:?} isn't an exchange reaction", m.reactions[j].id)));
             }
-            if s < 0.0 {
-                return Err(Error::Model(format!("negative concentration for {:?}", m.reactions[j].id)));
+            if !(s >= 0.0 && s.is_finite()) {
+                return Err(Error::Model(format!("concentration {s} for {:?} must be a non-negative number", m.reactions[j].id)));
             }
             tracked.push((j, s));
         }
@@ -116,6 +117,12 @@ impl Dfba<'_> {
             if !tracked.iter().any(|t| t.0 == j) {
                 return Err(Error::Model(format!(
                     "uptake kinetics for untracked {:?}; track it with .metabolite",
+                    m.reactions[j].id
+                )));
+            }
+            if !(vmax >= 0.0 && vmax.is_finite() && km > 0.0 && km.is_finite()) {
+                return Err(Error::Model(format!(
+                    "uptake kinetics for {:?} need vmax >= 0 and Km > 0, not {vmax} and {km}",
                     m.reactions[j].id
                 )));
             }

@@ -94,6 +94,10 @@ impl Model {
     /// ```
     pub fn reaction(&mut self, id: &str, equation: &str) -> Result<ReactionMut<'_>, Error> {
         let eq = parse(equation).map_err(|message| Error::Equation { equation: equation.into(), message })?;
+        // fail before adding metabolites, so a failed call changes nothing
+        if self.reaction_index(id).is_some() {
+            return Err(Error::Model(format!("duplicate reaction {id:?}")));
+        }
         let mut metabolites = Vec::with_capacity(eq.terms.len());
         for (met, compartment, coef) in eq.terms {
             let i = match self.metabolite_index(&met) {

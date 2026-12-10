@@ -66,6 +66,9 @@ jobs:
           [ "$lethal" -eq 7 ]
           if $fx fva $data/e_coli_core.json pgk 2> err.txt; then exit 1; fi
           grep -q 'did you mean "PGK"' err.txt
+          if $fx delete $data/e_coli_core.json --threshold nan 2> err.txt; then exit 1; fi
+          grep -q 'not a finite number' err.txt
+          $fx --json convert $data/e_coli_core.json core.xml | python3 -c 'import json, sys; assert json.load(sys.stdin)["reactions"] == 95'
 
   typos:
     runs-on: ubuntu-latest
