@@ -57,6 +57,7 @@ jobs:
         run: for e in quickstart toy deletions scan; do cargo run --release --locked -p fluxome --example "$e"; done
       - name: CLI smoke test (e_coli_core)
         run: |
+          cargo build --release --locked -p fluxome-cli
           fx=target/release/fluxome; data=crates/fluxome/tests/data
           growth=$($fx fba $data/e_coli_core.json | awk -F'\t' '$1 == "# objective" { print $2 }')
           awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
