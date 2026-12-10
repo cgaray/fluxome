@@ -5,6 +5,7 @@ build-backend = "maturin"
 [project]
 name = "fluxome"
 description = "Constraint-based metabolic modeling (FBA, FVA, deletions, sampling) in Rust"
+readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT OR Apache-2.0"
 authors = [{ name = "Christopher Garay" }]
@@ -15,6 +16,10 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/cgaray/fluxome"
+Documentation = "https://github.com/cgaray/fluxome/tree/main/book/src"
 
 [project.optional-dependencies]
 # to_numpy() and to_pandas() import these when called; fluxome itself needs neither

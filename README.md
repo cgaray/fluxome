@@ -34,6 +34,8 @@ cd crates/fluxome-py && maturin develop --release         # the Python package
 
 On pull requests, pushes to `main` and weekly, with feasible's `main` checked out next to this repository (the `../feasible` path dependency): fmt, clippy, rustdoc, tests, examples and a CLI smoke test on Linux; spelling; the HiGHS backend; the Python bindings. After feasible changes, run `cargo update -p feasible`.
 
+**`release.yml`** runs on a `v*` tag: wheels for Linux, macOS and Windows and an sdist go to PyPI, and `fluxome` and `fluxome-cli` to crates.io, all built against feasible from crates.io (`scripts/release-prep.sh`). Run it by hand to build the wheels without publishing.
+
 **Git hooks** (`.githooks/`, enabled with `git config core.hooksPath .githooks`): `pre-commit` runs `cargo fmt --check` and, if installed, `typos`; `pre-push` runs clippy.
 
 ## Library (`crates/fluxome`)

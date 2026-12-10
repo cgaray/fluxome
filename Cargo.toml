@@ -9,6 +9,7 @@ edition = "2024"
 rust-version = "1.88"
 authors = ["Christopher Garay"]
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/cgaray/fluxome"
 
 [workspace.dependencies]
 # versions as well as paths: cargo-deny rejects bare path (wildcard)
