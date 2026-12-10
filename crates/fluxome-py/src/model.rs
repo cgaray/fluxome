@@ -5,7 +5,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 
 use fluxome::{Error, FluxProblem, Model, Solution, Solver};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
@@ -100,6 +100,13 @@ fn check_bounds(id: &str, lower: f64, upper: f64) -> PyResult<()> {
 /// running analysis releases the GIL but keeps the model borrowed.
 fn busy(_: impl std::fmt::Debug) -> PyErr {
     PyRuntimeError::new_err("the model is in use by another thread (e.g. a running analysis); change it after that finishes")
+}
+
+fn finite(id: &str, c: f64) -> PyResult<()> {
+    if !c.is_finite() {
+        return Err(PyValueError::new_err(format!("reaction {id:?} can't have objective coefficient {c}")));
+    }
+    Ok(())
 }
 
 /// Ids from a str, a handle, or an iterable of them.
@@ -259,6 +266,9 @@ impl PyModel {
         if let Some((lo, hi)) = bounds {
             check_bounds(id, lo, hi)?;
         }
+        if let Some(c) = objective {
+            finite(id, c)?;
+        }
         if let Some(rule) = rule {
             fluxome::gpr::Expr::parse(rule).map_err(|message| Error::Gpr { rule: rule.into(), message }).or_raise()?;
         }
@@ -339,12 +349,22 @@ impl PyModel {
         let sol = py
             .detach(|| -> Result<Solution, Error> {
                 let key = structure_key(m, solver);
-                // another thread solving the same model: use a fresh LP
-                let Ok(mut cache) = lp.try_lock() else {
-                    return match solver {
-                        None => m.fba(),
-                        Some(s) => m.problem_with(s)?.solve(),
-                    };
+                let mut cache = match lp.try_lock() {
+                    Ok(cache) => cache,
+                    // a solve panicked: the cached LP may be half-changed
+                    Err(TryLockError::Poisoned(e)) => {
+                        lp.clear_poison();
+                        let mut cache = e.into_inner();
+                        *cache = None;
+                        cache
+                    }
+                    // another thread solving the same model: use a fresh LP
+                    Err(TryLockError::WouldBlock) => {
+                        return match solver {
+                            None => m.fba(),
+                            Some(s) => m.problem_with(s)?.solve(),
+                        };
+                    }
                 };
                 match cache.as_mut() {
                     Some((k, p)) if *k == key => sync(p, m)?,
@@ -1311,6 +1331,7 @@ impl PyReaction {
     #[setter]
     fn set_objective_coefficient(&self, py: Python<'_>, c: f64) -> PyResult<()> {
         self.write(py, |m, j| {
+            finite(&m.reactions[j].id, c)?;
             m.reactions[j].objective_coefficient = c;
             Ok(())
         })

@@ -20,7 +20,7 @@ use std::time::Duration;
 use feasible::IntoBounds;
 
 use crate::ids::{Ids, Key};
-use crate::model::check_bounds;
+use crate::model::{check_bounds, check_finite};
 use crate::solver::{self, LpSolver, Solver};
 use crate::{Error, Model};
 
@@ -299,8 +299,14 @@ impl FluxProblem {
 
     /// Sets the objective to `(reaction, coefficient)` terms.
     pub fn set_objective<K: Key>(&mut self, terms: impl IntoIterator<Item = (K, f64)>, maximize: bool) -> Result<(), Error> {
-        let terms: Vec<(usize, f64)> =
-            terms.into_iter().map(|(r, c)| Ok((self.names.reactions.require(r)?, c))).collect::<Result<_, Error>>()?;
+        let terms: Vec<(usize, f64)> = terms
+            .into_iter()
+            .map(|(r, c)| {
+                let j = self.names.reactions.require(r)?;
+                check_finite("reaction", self.names.reactions.id(j), "objective coefficient", c)?;
+                Ok((j, c))
+            })
+            .collect::<Result<_, Error>>()?;
         self.set_column_objective(&terms, maximize);
         Ok(())
     }

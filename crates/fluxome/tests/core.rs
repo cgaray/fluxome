@@ -379,3 +379,27 @@ fn mat_text_beyond_ascii() {
     let back = io::mat::parse_with(&io::mat::to_bytes(&m).unwrap(), &Default::default()).unwrap().model;
     assert_eq!(back.reactions[j].name, "α-kinase ü ✓");
 }
+
+#[test]
+fn coefficients_must_be_finite() {
+    // the LP can't hold NaN or infinite coefficients: refuse them on input (#6)
+    let mut m = ecoli("json");
+    let j = m.require_reaction("PGK").unwrap();
+    let mut r = m.reactions[j].clone();
+    r.id = "PGK2".into();
+    r.metabolites[0].1 = f64::NAN;
+    let e = m.add_reaction(r.clone()).unwrap_err().to_string();
+    assert!(e.contains("PGK2") && e.contains("stoichiometric coefficient NaN"), "{e}");
+    r.metabolites[0].1 = 1.0;
+    r.objective_coefficient = f64::INFINITY;
+    assert!(m.add_reaction(r).unwrap_err().to_string().contains("objective coefficient inf"));
+    let e = m.set_objective([("PGK", f64::NAN)], true).unwrap_err().to_string();
+    assert!(e.contains("\"PGK\"") && e.contains("NaN"), "{e}");
+    assert!(m.constrain("c", [("PGK", f64::NEG_INFINITY)], ..=1.0).is_err());
+    let mut p = m.problem();
+    assert!(p.set_objective([("PGK", f64::NAN)], true).is_err());
+    // nothing above changed the model
+    assert!(m.fba().is_ok() && m.reaction_index("PGK2").is_none() && m.constraints.is_empty());
+    let sbml = io::sbml::to_string(&m).unwrap().replacen("stoichiometry=\"1\"", "stoichiometry=\"NaN\"", 1);
+    assert!(io::sbml::parse(&sbml).unwrap_err().to_string().contains("stoichiometric coefficient NaN"));
+}
