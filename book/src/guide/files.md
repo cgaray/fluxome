@@ -17,6 +17,7 @@ This is the format of cobrapy's `save_json_model` and of the [BiGG](http://bigg.
 - **Objective:** the format has no objective sense, so models are read as maximizing.
 - **Metabolites:** a metabolite that reactions use but the file doesn't list is added, in order of first use.
 - **Annotations:** values may be a string or a list of strings.
+- **Notes** of reactions, metabolites and genes (BiGG's `original_bigg_ids`) are kept as text or lists of text; other JSON values are kept as their JSON text.
 - **Order:** the order of metabolites within each reaction is kept, so a model survives a round trip unchanged.
 - **Extension:** fluxome adds a top-level `constraints` list ([Extra constraints](constraints.md#in-files)) when the model has constraints. It is omitted otherwise, so such a file is plain cobrapy JSON.
 
@@ -43,6 +44,7 @@ Where a file has both, the fbc and groups data win.
 - **Missing bounds** become \\([-1000, 1000]\\) for a reversible reaction and \\([0, 1000]\\) otherwise. `reversible` defaults to true, as in SBML.
 - **Bound values** `INF` and `-INF` become infinities. A bound parameter that doesn't exist gives a warning and the default.
 - **Annotations:** `rdf:resource` URIs in the identifiers.org and `urn:miriam` forms become `annotation` entries, and `sboTerm` attributes are stored under `"sbo"`.
+- **Notes:** paragraphs `key: value` in the notes of species, reactions and gene products become notes, except the COBRA keys in the table above, which fill those fields. A value written as a list, `["a", "b"]` or cobrapy's `['a', 'b']`, becomes a list.
 
 - **Subsystems:** a reaction in several partonomy groups gets the first one's name. Groups of other kinds are ignored.
 
@@ -58,6 +60,7 @@ Units, rules, events, initial assignments and kinetic laws (apart from the COBRA
 - **Gene rules** as `fbc:geneProductAssociation` trees; genes as `fbc:geneProduct`s, with the id as `fbc:label`.
 - **Subsystems** as `groups` package partonomies, one group per subsystem.
 - **Annotations** as `bqbiol:is` identifiers.org URIs. A single valid `"sbo"` entry becomes the `sboTerm` attribute.
+- **Notes** as XHTML paragraphs `key: value`, as cobrapy writes them; a list as `["a", "b"]`.
 - **Constraints** as `userDefinedConstraint`s, with bounds and coefficients as parameters. Only a model with constraints is written with fbc version 3.
 - **Ids** get the prefixes and `__NN__` escapes described below. An underscore is escaped too where it would make the escapes ambiguous (`a_(`, or a literal `__65__`).
 
@@ -140,4 +143,4 @@ for w in &read.warnings {
 - `C`, `d`, `dsense`, `ctrs`, `ctrNames` when the model has constraints. A constraint with both bounds finite and different becomes two rows, `id_lower` (≥) and `id_upper` (≤), which fluxome joins again on reading;
 - `modelID`, `modelName`, `description`.
 
-A written model reads back the same, apart from annotations in other namespaces, which are dropped, and the order of each reaction's metabolites, which follows `S`. cobrapy 0.32 reads the files; it ignores the coupling constraints.
+A written model reads back the same, apart from notes and annotations in other namespaces, which are dropped, and the order of each reaction's metabolites, which follows `S`. cobrapy 0.32 reads the files; it ignores the coupling constraints.

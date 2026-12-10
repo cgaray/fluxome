@@ -33,7 +33,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
 use crate::gpr::{Expr, Gpr};
-use crate::{Annotation, Compartment, Constraint, Error, Gene, Metabolite, Model, Reaction};
+use crate::{Annotation, Compartment, Constraint, Error, Gene, Metabolite, Model, Note, Notes, Reaction};
 
 #[derive(Debug, Clone)]
 pub struct SbmlOptions {
@@ -138,6 +138,7 @@ struct RawReaction {
     notes_rule: Option<String>,
     subsystem: String,
     annotation: Annotation,
+    notes: Notes,
 }
 
 /// The entity whose notes or annotation are being read.
@@ -418,7 +419,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                     }
                 }
                 name if in_notes => {
-                    note_line(&line, owner, &mut species, &mut reactions, &mut warnings);
+                    note_line(&line, owner, &mut species, &mut reactions, &mut genes, &mut warnings);
                     line.clear();
                     if name == "notes" {
                         in_notes = false;
@@ -521,6 +522,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
             gpr: None,
             subsystem: subsystems.get(r.id.as_str()).map_or_else(|| r.subsystem.clone(), |s| s.to_string()),
             annotation: r.annotation.clone(),
+            notes: r.notes.clone(),
             id,
         })?;
         if let Some(e) = &r.fbc_gpr {
@@ -626,11 +628,18 @@ fn clean_ids<'a>(
 }
 
 /// Handles one paragraph of notes text.
-fn note_line(line: &str, owner: Owner, species: &mut [RawSpecies], reactions: &mut [RawReaction], warnings: &mut Vec<String>) {
-    let Some((key, value)) = line.trim().split_once(':') else {
+fn note_line(
+    line: &str,
+    owner: Owner,
+    species: &mut [RawSpecies],
+    reactions: &mut [RawReaction],
+    genes: &mut [Gene],
+    warnings: &mut Vec<String>,
+) {
+    let Some((name, value)) = line.trim().split_once(':') else {
         return;
     };
-    let key = key.trim().to_ascii_uppercase().replace(' ', "_");
+    let key = name.trim().to_ascii_uppercase().replace(' ', "_");
     let value = value.trim();
     match (owner, key.as_str()) {
         (Owner::Reaction, "GENE_ASSOCIATION" | "GPR_ASSOCIATION") => {
@@ -662,7 +671,47 @@ fn note_line(line: &str, owner: Owner, species: &mut [RawSpecies], reactions: &m
                 }
             }
         }
+        // the keys above are model fields; anything else is a note
+        (Owner::Species | Owner::Reaction | Owner::GeneProduct, _) if !name.trim().is_empty() => {
+            let notes = match owner {
+                Owner::Species => species.last_mut().map(|s| &mut s.metabolite.notes),
+                Owner::Reaction => reactions.last_mut().map(|r| &mut r.notes),
+                _ => genes.last_mut().map(|g| &mut g.notes),
+            };
+            if let Some(notes) = notes {
+                notes.insert(name.trim().to_string(), parse_note(value));
+            }
+        }
         _ => {}
+    }
+}
+
+/// A note's value: a list written as `["a", "b"]` (as fluxome writes one) or
+/// `['a', 'b']` (as cobrapy does), else text.
+fn parse_note(value: &str) -> Note {
+    if let Ok(list) = serde_json::from_str::<Vec<String>>(value) {
+        return Note::List(list);
+    }
+    let quoted = |s: &str| {
+        let s = s.trim();
+        (s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'')).then(|| s[1..s.len() - 1].to_string())
+    };
+    if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        if inner.trim().is_empty() {
+            return Note::List(Vec::new());
+        }
+        if let Some(list) = inner.split(',').map(quoted).collect::<Option<Vec<_>>>() {
+            return Note::List(list);
+        }
+    }
+    Note::Text(value.to_string())
+}
+
+/// A note's value as SBML notes text, which [`parse_note`] reads back.
+fn note_text(note: &Note) -> String {
+    match note {
+        Note::Text(s) => s.clone(),
+        Note::List(xs) => serde_json::to_string(xs).expect("strings serialize"),
     }
 }
 
@@ -765,6 +814,23 @@ impl Xml {
         self.depth -= 1;
         self.out.push_str(&"  ".repeat(self.depth));
         self.out.push_str(&format!("</{name}>\n"));
+    }
+
+    /// Notes as XHTML paragraphs `key: value`, as cobrapy writes them.
+    fn notes(&mut self, notes: &Notes) {
+        if notes.is_empty() {
+            return;
+        }
+        self.start("notes", &[]);
+        self.start("html", &[("xmlns", "http://www.w3.org/1999/xhtml")]);
+        for (key, note) in notes {
+            self.out.push_str(&"  ".repeat(self.depth));
+            // text needs only &, < and > escaped
+            let text = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            self.out.push_str(&format!("<p>{}: {}</p>\n", text(key), text(&note_text(note))));
+        }
+        self.end("html");
+        self.end("notes");
     }
 
     /// MIRIAM cross-references as `bqbiol:is` identifiers.org URIs.
@@ -973,9 +1039,13 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
                 ("fbc:charge", &charge),
                 ("fbc:chemicalFormula", m.formula.as_deref().unwrap_or_default()),
             ];
-            x.open("species", &attrs, !refs.is_empty());
-            if !refs.is_empty() {
-                x.annotation(id, &refs);
+            let children = !refs.is_empty() || !m.notes.is_empty();
+            x.open("species", &attrs, children);
+            if children {
+                x.notes(&m.notes);
+                if !refs.is_empty() {
+                    x.annotation(id, &refs);
+                }
                 x.end("species");
             }
         }
@@ -1003,11 +1073,12 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
                 ("fbc:lowerFluxBound", &bounds[j].0),
                 ("fbc:upperFluxBound", &bounds[j].1),
             ];
-            let children = !refs.is_empty() || !r.metabolites.is_empty() || r.gpr.is_some();
+            let children = !refs.is_empty() || !r.notes.is_empty() || !r.metabolites.is_empty() || r.gpr.is_some();
             x.open("reaction", &attrs, children);
             if !children {
                 continue;
             }
+            x.notes(&r.notes);
             if !refs.is_empty() {
                 x.annotation(id, &refs);
             }
@@ -1064,9 +1135,13 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
                 ("fbc:name", &g.name),
                 ("fbc:label", &g.id),
             ];
-            x.open("fbc:geneProduct", &attrs, !refs.is_empty());
-            if !refs.is_empty() {
-                x.annotation(id, &refs);
+            let children = !refs.is_empty() || !g.notes.is_empty();
+            x.open("fbc:geneProduct", &attrs, children);
+            if children {
+                x.notes(&g.notes);
+                if !refs.is_empty() {
+                    x.annotation(id, &refs);
+                }
                 x.end("fbc:geneProduct");
             }
         }

@@ -17,6 +17,17 @@ use crate::ids::{Ids, Key};
 /// Cross-references by namespace, e.g. `"kegg.compound" => ["C00031"]`.
 pub type Annotation = BTreeMap<String, Vec<String>>;
 
+/// A note's value, as cobrapy keeps notes: text, or a list of texts such as
+/// BiGG's `original_bigg_ids`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Note {
+    Text(String),
+    List(Vec<String>),
+}
+
+/// Free-form notes by key, kept through COBRA JSON and SBML.
+pub type Notes = BTreeMap<String, Note>;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Metabolite {
     pub id: String,
@@ -25,6 +36,7 @@ pub struct Metabolite {
     pub formula: Option<String>,
     pub charge: Option<i32>,
     pub annotation: Annotation,
+    pub notes: Notes,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -40,6 +52,7 @@ pub struct Reaction {
     pub gpr: Option<Gpr>,
     pub subsystem: String,
     pub annotation: Annotation,
+    pub notes: Notes,
 }
 
 impl Reaction {
@@ -58,6 +71,7 @@ pub struct Gene {
     pub id: String,
     pub name: String,
     pub annotation: Annotation,
+    pub notes: Notes,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
