@@ -98,6 +98,10 @@ impl Eflux<'_> {
                 model.reactions[j].id
             )));
         }
+        if values.iter().all(Option::is_none) {
+            // most likely the data's gene ids aren't the model's
+            return Err(Error::Model("no reaction has expression data".into()));
+        }
         let known = || values.iter().flatten().copied();
         let norm = match self.normalize {
             Normalize::Max => known().fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x)))),
@@ -105,7 +109,7 @@ impl Eflux<'_> {
             Normalize::Quantile(q) => return Err(Error::Model(format!("quantile {q} is not in [0, 1]"))),
             Normalize::Value(v) => Some(v),
         };
-        let Some(norm) = norm else { return Ok(values) };
+        let norm = norm.expect("some reaction has expression data");
         if norm.is_nan() || norm <= 0.0 {
             return Err(Error::Model(format!("E-Flux normalizer {norm} is not positive (is all expression zero?)")));
         }

@@ -83,6 +83,11 @@ fn eflux_on_two_routes() {
     assert!(close(sol.objective, 10.0) && close(sol["a1"], 0.0));
     let sol = m.eflux(&Expression::new([("g1", 1.0), ("g3", 5.0)])).run().unwrap();
     assert!(close(sol.objective, 12.0));
+    // data matching no gene is an error, not plain FBA (#9)
+    for normalize in [Normalize::Max, Normalize::Quantile(0.5), Normalize::Value(1.0)] {
+        let e = m.eflux(&Expression::new([("nope", 1.0)])).normalize(normalize).run().unwrap_err();
+        assert!(e.to_string().contains("no reaction has expression data"), "{e}");
+    }
     // a normalizer below the maximum caps scales at 1
     let e = routes(100.0, 20.0);
     let scales = m.eflux(&e).normalize(Normalize::Value(40.0)).scales().unwrap();
