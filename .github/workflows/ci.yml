@@ -34,6 +34,7 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,6 +69,7 @@ jobs:
 
   typos:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: .
@@ -78,6 +80,7 @@ jobs:
   # builds HiGHS from source (cmake, C++); must agree with feasible (tests/solvers.rs)
   highs:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,6 +97,7 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,4 +117,5 @@ jobs:
           pip install maturin pytest numpy pandas
           maturin build --release --locked -m crates/fluxome-py/Cargo.toml -o wheels
           pip install wheels/fluxome-*.whl
-          pytest crates/fluxome-py/tests
+          # a hang names its test and dumps every thread after 2 minutes
+          pytest -v -o faulthandler_timeout=120 crates/fluxome-py/tests

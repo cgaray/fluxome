@@ -31,6 +31,7 @@ jobs:
           - { os: macos-latest, target: x86_64 }
           - { os: windows-latest, target: x64, smoke: true }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: scripts/release-prep.sh
