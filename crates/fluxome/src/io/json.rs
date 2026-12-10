@@ -18,7 +18,7 @@ use crate::{Compartment, Constraint, Error, Gene, Metabolite, Model, Reaction};
 struct JsonModel {
     #[serde(default)]
     id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     name: String,
     #[serde(default)]
     compartments: Map<String, Value>,
@@ -36,7 +36,7 @@ struct JsonModel {
 #[derive(Deserialize, Serialize)]
 struct JsonConstraint {
     id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     name: String,
     reactions: Map<String, Value>,
     #[serde(default = "neg_inf", with = "infinite")]
@@ -53,27 +53,52 @@ fn pos_inf() -> f64 {
     f64::INFINITY
 }
 
-/// JSON has no infinity: infinite bounds are written as `null`.
+/// JSON has no infinity. Infinite bounds are written as cobrapy writes them,
+/// `"inf"` and `"-inf"`; reading also takes `null` (and `"Infinity"`), which
+/// becomes NaN here and the field's own infinity in the reader.
 mod infinite {
+    use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
+    use serde_json::Value;
 
     pub fn serialize<S: Serializer>(x: &f64, s: S) -> Result<S::Ok, S::Error> {
-        if x.is_finite() { s.serialize_f64(*x) } else { s.serialize_none() }
+        match *x {
+            f64::INFINITY => s.serialize_str("inf"),
+            f64::NEG_INFINITY => s.serialize_str("-inf"),
+            x => s.serialize_f64(x),
+        }
     }
 
-    /// `null` is read as NaN here; the reader turns it into the field's
-    /// infinity.
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-        Ok(Option::<f64>::deserialize(d)?.unwrap_or(f64::NAN))
+        match Value::deserialize(d)? {
+            Value::Null => Ok(f64::NAN),
+            Value::Number(n) => n.as_f64().ok_or_else(|| D::Error::custom(format!("bound {n} is not a number"))),
+            Value::String(t) => match t.to_ascii_lowercase().as_str() {
+                "inf" | "+inf" | "infinity" | "+infinity" => Ok(f64::INFINITY),
+                "-inf" | "-infinity" => Ok(f64::NEG_INFINITY),
+                _ => Err(D::Error::custom(format!("bound {t:?} is not a number"))),
+            },
+            v => Err(D::Error::custom(format!("bound {v} is not a number"))),
+        }
     }
+}
+
+/// A bound read as `null` (NaN) is the field's infinity.
+fn or_infinite(x: f64, inf: f64) -> f64 {
+    if x.is_nan() { inf } else { x }
+}
+
+/// cobrapy writes `null` for a missing name; read it as empty.
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize, Serialize)]
 struct JsonMetabolite {
     id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     compartment: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     formula: Option<String>,
@@ -86,19 +111,19 @@ struct JsonMetabolite {
 #[derive(Deserialize, Serialize)]
 struct JsonReaction {
     id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     name: String,
     #[serde(default)]
     metabolites: Map<String, Value>,
-    #[serde(default)]
+    #[serde(default, with = "infinite")]
     lower_bound: f64,
-    #[serde(default = "default_upper_bound")]
+    #[serde(default = "default_upper_bound", with = "infinite")]
     upper_bound: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     gene_reaction_rule: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     objective_coefficient: f64,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     subsystem: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
@@ -107,7 +132,7 @@ struct JsonReaction {
 #[derive(Deserialize, Serialize)]
 struct JsonGene {
     id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     name: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
@@ -189,8 +214,8 @@ pub fn parse(text: &str) -> Result<Model, Error> {
             id: r.id,
             name: r.name,
             metabolites,
-            lower_bound: r.lower_bound,
-            upper_bound: r.upper_bound,
+            lower_bound: or_infinite(r.lower_bound, f64::NEG_INFINITY),
+            upper_bound: or_infinite(r.upper_bound, f64::INFINITY),
             objective_coefficient: r.objective_coefficient,
             gpr: None,
             subsystem: r.subsystem,
@@ -204,13 +229,12 @@ pub fn parse(text: &str) -> Result<Model, Error> {
             let coef = coef.as_f64().ok_or_else(|| Error::Model(format!("constraint {}: bad coefficient for {id}", c.id)))?;
             reactions.push((model.require_reaction(&id)?, coef));
         }
-        let or = |x: f64, inf: f64| if x.is_nan() { inf } else { x };
         model.add_constraint(Constraint {
             id: c.id,
             name: c.name,
             reactions,
-            lower_bound: or(c.lower_bound, f64::NEG_INFINITY),
-            upper_bound: or(c.upper_bound, f64::INFINITY),
+            lower_bound: or_infinite(c.lower_bound, f64::NEG_INFINITY),
+            upper_bound: or_infinite(c.upper_bound, f64::INFINITY),
         })?;
     }
     Ok(model)

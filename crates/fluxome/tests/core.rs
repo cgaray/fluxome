@@ -54,6 +54,28 @@ fn json_round_trip() {
 }
 
 #[test]
+fn json_infinite_bounds_and_null_names() {
+    // cobrapy writes infinite bounds as "inf"/"-inf"; older files have null (#5)
+    let mut m = ecoli("json");
+    let j = m.require_reaction("PGK").unwrap();
+    m.reactions[j].lower_bound = f64::NEG_INFINITY;
+    m.reactions[j].upper_bound = f64::INFINITY;
+    let text = io::json::to_string(&m).unwrap();
+    assert!(text.contains("\"lower_bound\": \"-inf\"") && text.contains("\"upper_bound\": \"inf\""));
+    let back = io::json::parse(&text).unwrap();
+    assert_eq!(back.reactions[j].lower_bound, f64::NEG_INFINITY);
+    assert_eq!(back.reactions[j].upper_bound, f64::INFINITY);
+    let nulls = text
+        .replace("\"lower_bound\": \"-inf\"", "\"lower_bound\": null")
+        .replace("\"upper_bound\": \"inf\"", "\"upper_bound\": null")
+        .replace("\"name\": \"Phosphoglycerate kinase\"", "\"name\": null");
+    let back = io::json::parse(&nulls).unwrap();
+    assert_eq!((back.reactions[j].lower_bound, back.reactions[j].upper_bound), (f64::NEG_INFINITY, f64::INFINITY));
+    assert_eq!(back.reactions[j].name, "");
+    assert!(io::json::parse(&text.replace("\"lower_bound\": \"-inf\"", "\"lower_bound\": \"lots\"")).is_err());
+}
+
+#[test]
 fn unknown_ids_suggest_the_closest() {
     let m = ecoli("json");
     let err = m.require_reaction("pgk").unwrap_err();
