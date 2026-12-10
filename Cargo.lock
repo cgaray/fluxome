@@ -476,7 +476,6 @@ dependencies = [
 [[package]]
 name = "feasible"
 version = "0.4.0"
-source = "git+ssh://git@github.com/cgaray/feasible.git?branch=main#589adb65bc74faec00ed32b75c5611e9ceb9c171"
 dependencies = [
  "ctrlc",
  "faer",

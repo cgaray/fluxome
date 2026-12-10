@@ -5,7 +5,7 @@
 fluxome isn't on crates.io yet. It depends on the `feasible` solver by path, so check out both repositories side by side:
 
 ```sh
-git clone https://github.com/cgaray/feasible glpk-rs   # fluxome expects it at ../glpk-rs
+git clone https://github.com/cgaray/feasible   # fluxome expects it at ../feasible
 git clone https://github.com/cgaray/fluxome
 cd fluxome && cargo test --release
 ```

@@ -1,7 +1,10 @@
 name: CI
 
 # Pull requests and pushes to main. The weekly run catches breakage from new
-# feasible commits (fluxome follows feasible's main branch).
+# feasible commits.
+#
+# fluxome depends on feasible by path (`../feasible`), so each job checks out
+# this repository as `fluxome/` and cgaray/feasible (main) as `feasible/`.
 on:
   push:
     branches: [main]
@@ -19,6 +22,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: fluxome
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -29,11 +36,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: fluxome
+      - uses: actions/checkout@v4
+        with:
+          repository: cgaray/feasible
+          path: feasible
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
+        with:
+          workspaces: fluxome
+      - run: cargo fmt --check -p fluxome -p fluxome-cli -p fluxome-py
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo doc --workspace --no-deps --locked
       # release mode: FVA and deletion scans solve thousands of LPs
@@ -54,23 +69,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: fluxome
+      - uses: actions/checkout@v4
+        with:
+          repository: cgaray/feasible
+          path: feasible
       - uses: crate-ci/typos@v1
+        with:
+          files: fluxome
 
   # builds HiGHS from source (cmake, C++); must agree with feasible (tests/solvers.rs)
   highs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: fluxome
+      - uses: actions/checkout@v4
+        with:
+          repository: cgaray/feasible
+          path: feasible
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fluxome
       - run: cargo test --release --locked -p fluxome --features highs
 
   python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: fluxome
+      - uses: actions/checkout@v4
+        with:
+          repository: cgaray/feasible
+          path: feasible
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fluxome
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

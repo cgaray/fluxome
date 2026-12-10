@@ -14,6 +14,5 @@ license = "MIT OR Apache-2.0"
 # versions as well as paths: cargo-deny rejects bare path (wildcard)
 # dependencies, and crates.io needs them to publish
 fluxome = { path = "crates/fluxome", version = "0.1.0" }
-# the solver; the path is the local checkout's directory (change it, and
-# the checkout path in .github/workflows, if the directory is renamed)
-feasible = { git = "https://github.com/cgaray/feasible", branch = "main" }
+# the solver: the local checkout of cgaray/feasible next to this repository
+feasible = { path = "../feasible", version = "0.4" }

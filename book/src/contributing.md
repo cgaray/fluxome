@@ -10,7 +10,7 @@
 | `crates/fluxome-cli` | the `fluxome` command |
 | `book` | this book ([mdBook](https://rust-lang.github.io/mdBook/)) |
 
-fluxome depends on the [feasible](https://github.com/cgaray/feasible) solver by path, `../glpk-rs`, so keep both checkouts side by side.
+fluxome depends on the [feasible](https://github.com/cgaray/feasible) solver by path, `../feasible`, so keep both checkouts side by side.
 
 ## Checks
 

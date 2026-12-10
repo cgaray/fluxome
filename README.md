@@ -32,7 +32,7 @@ cd crates/fluxome-py && maturin develop --release         # the Python package
 
 ## CI (`.github/workflows/ci.yml`)
 
-On pull requests, pushes to `main` and weekly (fluxome follows feasible's `main` branch): fmt, clippy, rustdoc, tests, examples and a CLI smoke test on Linux; spelling; the HiGHS backend; the Python bindings. After feasible changes, run `cargo update -p feasible`.
+On pull requests, pushes to `main` and weekly, with feasible's `main` checked out next to this repository (the `../feasible` path dependency): fmt, clippy, rustdoc, tests, examples and a CLI smoke test on Linux; spelling; the HiGHS backend; the Python bindings. After feasible changes, run `cargo update -p feasible`.
 
 **Git hooks** (`.githooks/`, enabled with `git config core.hooksPath .githooks`): `pre-commit` runs `cargo fmt --check` and, if installed, `typos`; `pre-push` runs clippy.
 
