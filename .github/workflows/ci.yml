@@ -35,10 +35,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: cgaray/feasible
           path: feasible
@@ -72,17 +72,17 @@ jobs:
       run:
         working-directory: .
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crate-ci/typos@v1
 
   # builds HiGHS from source (cmake, C++); must agree with feasible (tests/solvers.rs)
   highs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: cgaray/feasible
           path: feasible
@@ -95,10 +95,10 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: fluxome
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: cgaray/feasible
           path: feasible
@@ -106,7 +106,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fluxome
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: |
