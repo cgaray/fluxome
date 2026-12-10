@@ -70,7 +70,7 @@ print(model.summary())                                 # uptakes and secretions
 
 ## Models
 
-`fluxome.read(path)` reads COBRA JSON (`.json`), SBML (`.xml`, `.sbml`) or COBRA Toolbox MAT-files (`.mat`); problems found in an SBML or MAT file are issued as `UserWarning`s. `model.write(path)` writes any of the three, again by extension. `fluxome.Model("toy")` is an empty model.
+`fluxome.read(path)` reads COBRA JSON (`.json`), SBML (`.xml`, `.sbml`) or COBRA Toolbox MAT-files (`.mat`), each optionally gzipped (`.xml.gz`); problems found in an SBML or MAT file are issued as `UserWarning`s. `model.write(path)` writes any of the three, again by extension. `fluxome.Model("toy")` is an empty model.
 
 `model.reactions`, `model.metabolites` and `model.genes` are views of the model, indexed by id or position:
 

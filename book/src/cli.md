@@ -4,7 +4,7 @@
 fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 ```
 
-`MODEL` is an SBML (`.xml`, `.sbml`), COBRA JSON (`.json`) or COBRA Toolbox MATLAB (`.mat`) file.
+`MODEL` is an SBML (`.xml`, `.sbml`), COBRA JSON (`.json`) or COBRA Toolbox MATLAB (`.mat`) file, optionally gzipped (`.xml.gz`).
 
 | Command | Does |
 |---|---|
