@@ -176,8 +176,8 @@ fn merge(model: &Model, universal: &Model, exchanges: bool) -> Result<(Model, Ve
         candidates.push(merged.add_reaction(reaction)?);
     }
     if exchanges {
-        for i in 0..model.num_metabolites() {
-            let id = format!("EX_{}", model.metabolites[i].id);
+        for (i, m) in model.metabolites.iter().enumerate() {
+            let id = format!("EX_{}", m.id);
             if merged.reaction_index(&id).is_none() {
                 let reaction = Reaction {
                     id,

@@ -67,17 +67,12 @@ jobs:
 
   typos:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: fluxome
-      - uses: actions/checkout@v4
-        with:
-          repository: cgaray/feasible
-          path: feasible
       - uses: crate-ci/typos@v1
-        with:
-          files: fluxome
 
   # builds HiGHS from source (cmake, C++); must agree with feasible (tests/solvers.rs)
   highs:

@@ -134,8 +134,8 @@ impl Room<'_> {
         // "unchanged" flux move by about 1e-3. Fix the rounded indicators
         // and re-solve the LP, so the fluxes honor the windows exactly.
         let n = self.model.num_reactions();
-        for y in n..2 * n {
-            let v = sol.values[y].round();
+        for (y, v) in sol.values.iter().enumerate().take(2 * n).skip(n) {
+            let v = v.round();
             p.set_integer(y, false);
             p.set_column_bounds(y, v, v);
         }
