@@ -6,8 +6,9 @@
 fluxome runs FVA and deletions on every core. cobrapy runs them both in one
 process and with `processes=os.cpu_count()` (worker start-up dominates on
 small models). Each step runs `--repeat` times (FVA and deletions once on
-large models) and the best time is shown, with the objective or a checksum
-to show that both agree.
+large models) and the best time is shown. Every FVA range and every gene's
+deletion growth must agree with cobrapy (1e-5, relative to the larger of 1
+and the value), or the script fails.
 """
 
 import argparse
@@ -24,6 +25,12 @@ def best(f, repeat):
         out = f()
         times.append(time.perf_counter() - t)
     return min(times), out
+
+
+# At 100% of the optimum, FVA ranges carry each solver's feasibility
+# tolerance: on iJR904 cobrapy with GLPK and with HiGHS differ by ~1e-6.
+def close(a, b, tol=1e-5):
+    return abs(a - b) <= tol * max(1.0, abs(a), abs(b))
 
 
 def fmt(seconds):
@@ -53,17 +60,21 @@ def bench(path, repeat):
     t_fx, fva_fx = best(lambda: fx.fva(), r)
     t_cb1, fva_cb = best(lambda: flux_variability_analysis(cb, processes=1), r)
     t_cbn, _ = best(lambda: flux_variability_analysis(cb, processes=procs), r)
-    sum_fx = sum(hi - lo for lo, hi in fva_fx.values())
-    sum_cb = float((fva_cb.maximum - fva_cb.minimum).sum())
-    rows.append(("FVA (all reactions)", t_fx, t_cb1, t_cbn, f"sum of widths {sum_fx:.1f} / {sum_cb:.1f}"))
+    off = [
+        rid
+        for rid, (lo, hi) in fva_fx.items()
+        if not (close(lo, fva_cb.at[rid, "minimum"]) and close(hi, fva_cb.at[rid, "maximum"]))
+    ]
+    assert not off, f"FVA ranges differ from cobrapy for {len(off)} reactions, e.g. {off[:5]}"
+    rows.append(("FVA (all reactions)", t_fx, t_cb1, t_cbn, f"{len(fva_cb)} ranges agree"))
 
     t_fx, del_fx = best(lambda: fx.deletions(), r)
     t_cb1, del_cb = best(lambda: single_gene_deletion(cb, processes=1), r)
     t_cbn, _ = best(lambda: single_gene_deletion(cb, processes=procs), r)
-    wt = sol_cb.objective_value
-    lethal_fx = len(del_fx.lethal(0.01))
-    lethal_cb = int(((del_cb.growth.fillna(0) / wt) < 0.01).sum())
-    rows.append(("single gene deletions", t_fx, t_cb1, t_cbn, f"{len(del_fx)} genes, {lethal_fx} / {lethal_cb} lethal"))
+    growth_cb = {next(iter(ids)): g for ids, g in zip(del_cb["ids"], del_cb["growth"].fillna(0.0))}
+    off = [d.id for d in del_fx if not close(d.objective or 0.0, growth_cb[d.id])]
+    assert not off, f"deletion growth differs from cobrapy for {len(off)} genes, e.g. {off[:5]}"
+    rows.append(("single gene deletions", t_fx, t_cb1, t_cbn, f"{len(growth_cb)} genes agree"))
     return rows
 
 
