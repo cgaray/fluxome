@@ -82,7 +82,7 @@ r.bounds, r.gene_rule, r.subsystem   # ((-1000.0, 1000.0), 'b2926', 'Glycolysis/
 "PGK" in model.reactions, len(model.reactions), model.reactions.ids()
 ```
 
-A `Reaction` (likewise `Metabolite` and `Gene`) is a handle into its model: reading a property reads the model, and setting one changes it. `lower_bound`, `upper_bound`, `bounds`, `gene_rule`, `name`, `subsystem` and `objective_coefficient` can be set; `r.knock_out()` sets the bounds to zero. Bounds are checked: `lower_bound` above `upper_bound` raises `ValueError`.
+A `Reaction` (likewise `Metabolite` and `Gene`) is a handle into its model: reading a property reads the model, and setting one changes it. `lower_bound`, `upper_bound`, `bounds`, `gene_rule`, `name`, `subsystem` and `objective_coefficient` can be set; `r.knock_out()` sets the bounds to zero. `annotation` and `notes` are dicts shaped as in cobrapy (`{"ec-code": ["2.7.2.3"], "sbo": "SBO:0000176"}`, `{"original_bigg_ids": ["PGK"]}`). Each read gives a copy, so change them by assigning a whole dict: `r.notes = {**r.notes, "source": "manual"}`. Bounds are checked: `lower_bound` above `upper_bound` raises `ValueError`.
 
 Add reactions as equations, as in Rust's `Model::reaction`. Missing metabolites are added, and the arrow sets the default bounds (`->` is `(0, 1000)`, `<=>` is `(-1000, 1000)`):
 

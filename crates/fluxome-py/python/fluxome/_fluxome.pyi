@@ -40,6 +40,8 @@ class Reaction:
     @property
     def id(self) -> str: ...
     name: str
+    annotation: dict[str, Union[str, list[str]]]
+    notes: dict[str, Union[str, list[str]]]
     lower_bound: float
     upper_bound: float
     bounds: tuple[float, float]
@@ -65,6 +67,8 @@ class Metabolite:
     @property
     def id(self) -> str: ...
     name: str
+    annotation: dict[str, Union[str, list[str]]]
+    notes: dict[str, Union[str, list[str]]]
     compartment: str
     formula: Optional[str]
     charge: Optional[int]
@@ -75,6 +79,8 @@ class Gene:
     @property
     def id(self) -> str: ...
     name: str
+    annotation: dict[str, Union[str, list[str]]]
+    notes: dict[str, Union[str, list[str]]]
     @property
     def reactions(self) -> list[Reaction]: ...
 
