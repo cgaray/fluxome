@@ -5,8 +5,10 @@
 //!   backward only, `[-1000, 0]`; `<=>` (`<->`, `<==>`) both, `[-1000, 1000]`.
 //! - **Terms** are joined by ` + ` and may start with a coefficient: `2 h2o`.
 //!   A side may be empty: `-> glc__D_e` is an uptake, `biomass ->` a sink.
-//! - **Metabolites** the model doesn't have are added. `glc__D[e]` is
-//!   `glc__D_e` in compartment `e` (the BiGG convention); a plain id gets its
+//! - **Metabolites** are looked up by the name as written. `glc__D[e]` names
+//!   `glc__D_e` in compartment `e` (the BiGG convention) unless the model has
+//!   a metabolite with the id `glc__D[e]`, as COBRA Toolbox and RAVEN models
+//!   do. Metabolites the model doesn't have are added; a plain id gets its
 //!   compartment from a `_x` suffix naming a known compartment, if any.
 
 use feasible::IntoBounds;
@@ -35,10 +37,17 @@ const ARROWS: [(&str, Direction); 9] = [
     ("<=", Direction::Backward),
 ];
 
-/// A parsed equation: `(metabolite, compartment, coefficient)` per term,
-/// negative for substrates.
+/// A term of an equation: the metabolite as written (`atp[c]`), the BiGG id
+/// and compartment it stands for if written with a bracket (`atp_c`, `c`),
+/// and its coefficient, negative for substrates.
+struct Term {
+    written: String,
+    bigg: Option<(String, String)>,
+    coefficient: f64,
+}
+
 struct Equation {
-    terms: Vec<(String, Option<String>, f64)>,
+    terms: Vec<Term>,
     direction: Direction,
 }
 
@@ -69,11 +78,11 @@ fn parse(equation: &str) -> Result<Equation, String> {
                 [] => return Err("empty term".into()),
                 _ => return Err(format!("can't read term {:?}", term.trim())),
             };
-            let (id, compartment) = match name.strip_suffix(']').and_then(|n| n.rsplit_once('[')) {
-                Some((base, c)) if !base.is_empty() && !c.is_empty() => (format!("{base}_{c}"), Some(c.to_string())),
-                _ => (name.to_string(), None),
+            let bigg = match name.strip_suffix(']').and_then(|n| n.rsplit_once('[')) {
+                Some((base, c)) if !base.is_empty() && !c.is_empty() => Some((format!("{base}_{c}"), c.to_string())),
+                _ => None,
             };
-            terms.push((id, compartment, sign * coef));
+            terms.push(Term { written: name.to_string(), bigg, coefficient: sign * coef });
         }
     }
     Ok(Equation { terms, direction })
@@ -99,7 +108,13 @@ impl Model {
             return Err(Error::Model(format!("duplicate reaction {id:?}")));
         }
         let mut metabolites = Vec::with_capacity(eq.terms.len());
-        for (met, compartment, coef) in eq.terms {
+        for Term { written, bigg, coefficient: coef } in eq.terms {
+            // the id as written first: `x[c]` is an id in COBRA Toolbox and
+            // RAVEN models, and rewriting it would add a disconnected `x_c`
+            let (met, compartment) = match bigg {
+                Some((id, c)) if self.metabolite_index(&written).is_none() => (id, Some(c)),
+                _ => (written, None),
+            };
             let i = match self.metabolite_index(&met) {
                 Some(i) => i,
                 None => {
@@ -270,5 +285,18 @@ mod tests {
             assert!(matches!(m.reaction("bad", bad), Err(Error::Equation { .. })), "{bad}");
         }
         assert!(m.reaction("PGK", "A -> B").is_err());
+
+        // a model whose ids contain brackets (COBRA Toolbox, RAVEN): `x[c]`
+        // is that metabolite, not a new `x_c` (#47)
+        let mut m = Model::new("t");
+        m.compartments.push(Compartment { id: "c".into(), name: String::new() });
+        let pool =
+            m.add_metabolite(Metabolite { id: "tmha_pool[c]".into(), compartment: "c".into(), ..Default::default() }).unwrap();
+        let j = m.reaction("DM_X", "tmha_pool[c] ->").unwrap().index();
+        assert_eq!(m.reactions[j].metabolites, vec![(pool, -1.0)]);
+        assert_eq!(m.num_metabolites(), 1);
+        // without such a metabolite, the BiGG reading still applies
+        let j = m.reaction("DM_Y", "glc[c] ->").unwrap().index();
+        assert_eq!(m.metabolites[m.reactions[j].metabolites[0].0].id, "glc_c");
     }
 }
