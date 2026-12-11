@@ -58,7 +58,9 @@ impl GeometricFba<'_> {
         let mut p = problem_for(m, self.solver)?;
         let z = p.optimize()?;
         let objective = p.objective();
-        keep_optimum(&mut p, z, 1.0)?;
+        // solved once here, for the fallback if the exact optimum rounds
+        // to infeasible; the rounds below keep this feasible region
+        keep_optimum(&mut p, z, 1.0)?.solve(&mut p)?;
         // d_j >= |v_j - c_j|, through two rows per reaction whose bounds
         // follow the centers
         let mut rows: Vec<(Row, Row)> = Vec::with_capacity(n);

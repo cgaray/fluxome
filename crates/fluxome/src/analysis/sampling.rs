@@ -100,7 +100,7 @@ impl Sampler<'_> {
             return Err(Error::Model("the model has no reactions to sample".into()));
         }
         let mut p = problem_for(m, self.solver)?;
-        let mut cutoff = None;
+        let mut kept = None;
         match self.fraction {
             Some(fraction) => {
                 if !(0.0..=1.0).contains(&fraction) {
@@ -108,13 +108,17 @@ impl Sampler<'_> {
                 }
                 let objective = p.objective();
                 let z = p.optimize()?;
-                let bounds = keep_optimum(&mut p, z, fraction)?;
-                cutoff = Some((objective, bounds));
+                kept = Some((objective, keep_optimum(&mut p, z, fraction)?));
             }
             None => p.set_column_objective(&[], true),
         }
         // fails early if infeasible, and gives the threads a basis of this shape
-        let first = p.solve()?.fluxes;
+        let first = match &mut kept {
+            Some((_, k)) => k.solve(&mut p)?,
+            None => p.solve()?,
+        }
+        .fluxes;
+        let cutoff = kept.map(|(objective, k)| (objective, k.bounds));
         let n = m.num_reactions();
         let ids = m.reaction_ids();
         let warmup = warmup(&p, first)?;

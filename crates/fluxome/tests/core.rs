@@ -115,7 +115,8 @@ fn ecoli_fba_and_pfba() {
         assert!(sol.shadow_price("atp_c").is_ok());
 
         let p = m.pfba().run().unwrap();
-        assert!(close(p.objective, GROWTH, 1e-7));
+        // at the optimum itself, not a rounding tolerance below it (#51)
+        assert!((p.objective - sol.objective).abs() <= 1e-12, "{} {}", p.objective, sol.objective);
         assert!(close(p.total_flux(), 518.4220855, 1e-6), "{}", p.total_flux());
         let relaxed = m.pfba().fraction(0.5).run().unwrap();
         assert!(relaxed.total_flux() < p.total_flux() && close(relaxed.objective, 0.5 * GROWTH, 1e-6));
