@@ -497,6 +497,12 @@ fn ambiguous_inputs_are_errors() {
     let e = no_objective.deletions().run().unwrap_err();
     assert!(e.to_string().contains("no objective"), "{e}");
 
+    let mut twice = m.clone();
+    let e = twice.set_objective([("PFK", 1.0), ("PFK", 1.0)], true).unwrap_err();
+    assert!(e.to_string().contains("names reaction \"PFK\" twice"), "{e}");
+    let e = fluxome::FluxProblem::new(&m).set_objective([("PFK", 1.0), ("PFK", 2.0)], true).unwrap_err();
+    assert!(e.to_string().contains("twice"), "{e}");
+
     let e = m.dfba().metabolite("EX_glc__D_e", 10.0).metabolite("EX_glc__D_e", 5.0).run().unwrap_err();
     assert!(e.to_string().contains("tracked twice"), "{e}");
     let e = m

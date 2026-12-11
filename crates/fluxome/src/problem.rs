@@ -319,6 +319,7 @@ impl FluxProblem {
                 Ok((j, c))
             })
             .collect::<Result<_, Error>>()?;
+        crate::model::check_once(&terms, |j| self.names.reactions.id(j).to_string())?;
         self.set_column_objective(&terms, maximize);
         Ok(())
     }
