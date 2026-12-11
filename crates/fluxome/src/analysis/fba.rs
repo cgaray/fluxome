@@ -7,10 +7,14 @@ impl Model {
     /// objective. To solve variants of the model repeatedly, use
     /// [`Model::problem`].
     pub fn fba(&self) -> Result<Solution, Error> {
-        self.problem().solve()
+        super::problem_for(self, None)?.solve()
     }
 
     /// The model's LP, to change bounds or the objective and re-solve.
+    ///
+    /// # Panics
+    ///
+    /// If the model holds a number the LP can't; see [`FluxProblem::new`].
     pub fn problem(&self) -> FluxProblem {
         FluxProblem::new(self)
     }
