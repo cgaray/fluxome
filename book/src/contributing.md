@@ -51,3 +51,13 @@ The bindings are behind the crate's `python` feature, which maturin turns on (`p
 ## Tests
 
 Tests check results against independent reference values: cobrapy's growth rate, pFBA total flux and essential genes on `e_coli_core`, and small networks whose answers can be worked out by hand. A new analysis needs both kinds.
+
+`tests/properties.rs` checks rules that hold for every model on a few hundred random small networks (with [proptest](https://proptest-rs.github.io/proptest/)): every format writes and reads back the same model, optima come with duals that prove them, FVA ranges contain the optimum, deletions never raise it (when every flux may be zero), pFBA keeps the optimum with no more total flux, and a deletion scan agrees with deleting the same genes from the model. A new analysis should add the rules it must obey.
+
+## Fuzzing
+
+`fuzz/` fuzzes the model readers (COBRA JSON, SBML, MATLAB) and the text parsers (reaction equations, gene rules, formulas) with [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html): no input may panic, and a model that reads must write back and read again. The `Fuzz` workflow runs each target for 5 minutes every week; to run one yourself (nightly Rust and `cargo install cargo-fuzz`):
+
+```sh
+fuzz/run.sh json 300        # or sbml, mat, text; crashes land in fuzz/artifacts
+```

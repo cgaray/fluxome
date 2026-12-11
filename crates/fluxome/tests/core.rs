@@ -53,6 +53,21 @@ fn json_round_trip() {
     assert_eq!(back.genes, m.genes);
 }
 
+/// Numbers read exactly (as Python's json does), so that a model written and
+/// read back is bit for bit the same. serde_json's default parser can be one
+/// unit in the last place off; fuzzing found this bound.
+#[test]
+fn json_numbers_read_exactly() {
+    let digits = "17777000000000000000000000000000000000000000000000000000000000000000000000000000000000000001024819115206085812";
+    let text = format!(
+        r#"{{"metabolites": [{{"id": "a"}}], "reactions": [{{"id": "EX_a", "metabolites": {{"a": -1}}, "lower_bound": 0, "upper_bound": {digits}}}], "genes": []}}"#
+    );
+    let m = io::json::parse(&text).unwrap();
+    assert_eq!(m.reactions[0].upper_bound, 1.7777e109);
+    let back = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+    assert_eq!(back.reactions[0].upper_bound.to_bits(), m.reactions[0].upper_bound.to_bits());
+}
+
 #[test]
 fn json_infinite_bounds_and_null_names() {
     // cobrapy writes infinite bounds as "inf"/"-inf"; older files have null (#5)
@@ -328,6 +343,23 @@ fn sbml_fbc_v3_constraints() {
     assert!(read.warnings.iter().any(|w| w.contains("quad") && w.contains("quadratic")), "{:?}", read.warnings);
     // 0.5 * in <= 3
     assert!(close(m.fba().unwrap().objective, 6.0, 1e-9));
+}
+
+/// Deleting g1 alone is infeasible (R1 must take up R0's forced flux), but
+/// deleting g0 too also removes R0, which makes the pair feasible again. A
+/// pair scan must not carry the single's infeasibility over (it once did).
+#[test]
+fn pair_deletion_can_undo_an_infeasible_single() -> Result<(), Error> {
+    let mut m = Model::new("forced");
+    m.reaction("R0", "-> a")?.bounds((2.0, 2.0)).rule("g0")?;
+    m.reaction("R1", "a ->")?.bounds((0.0, 10.0)).rule("g1")?;
+    m.reaction("EX_a", "a <=>")?.bounds((-10.0, 0.0));
+    m.maximize("R0")?;
+    let single = m.deletions().run()?;
+    assert_eq!(single.get("g1").unwrap().objective, None);
+    let pair = m.deletions().pairs().run()?;
+    assert_eq!(pair.deletions[0].objective, Some(0.0));
+    Ok(())
 }
 
 #[test]

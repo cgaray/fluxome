@@ -18,9 +18,12 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 quick-xml = "0.42"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 thiserror = "2"
 highs-sys = { version = "1.15", optional = true }
+
+[dev-dependencies]
+proptest = "1"
 
 [features]
 # The HiGHS LP solver as an alternative backend (builds HiGHS from source; needs cmake and a C++ compiler).
