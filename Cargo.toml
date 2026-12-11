@@ -16,4 +16,4 @@ repository = "https://github.com/cgaray/fluxome"
 # dependencies, and crates.io needs them to publish
 fluxome = { path = "crates/fluxome", version = "0.1.0" }
 # the solver: the local checkout of cgaray/feasible next to this repository
-feasible = { path = "../feasible", version = "0.4" }
+feasible = { path = "../feasible", version = "0.5" }
