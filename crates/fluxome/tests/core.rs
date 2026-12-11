@@ -53,6 +53,21 @@ fn json_round_trip() {
     assert_eq!(back.genes, m.genes);
 }
 
+/// Numbers read exactly (as Python's json does), so that a model written and
+/// read back is bit for bit the same. serde_json's default parser can be one
+/// unit in the last place off; fuzzing found this bound.
+#[test]
+fn json_numbers_read_exactly() {
+    let digits = "17777000000000000000000000000000000000000000000000000000000000000000000000000000000000000001024819115206085812";
+    let text = format!(
+        r#"{{"metabolites": [{{"id": "a"}}], "reactions": [{{"id": "EX_a", "metabolites": {{"a": -1}}, "lower_bound": 0, "upper_bound": {digits}}}], "genes": []}}"#
+    );
+    let m = io::json::parse(&text).unwrap();
+    assert_eq!(m.reactions[0].upper_bound, 1.7777e109);
+    let back = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+    assert_eq!(back.reactions[0].upper_bound.to_bits(), m.reactions[0].upper_bound.to_bits());
+}
+
 #[test]
 fn json_infinite_bounds_and_null_names() {
     // cobrapy writes infinite bounds as "inf"/"-inf"; older files have null (#5)
