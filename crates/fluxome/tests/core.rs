@@ -435,3 +435,53 @@ fn coefficients_must_be_finite() {
     let sbml = io::sbml::to_string(&m).unwrap().replacen("stoichiometry=\"1\"", "stoichiometry=\"NaN\"", 1);
     assert!(io::sbml::parse(&sbml).unwrap_err().to_string().contains("stoichiometric coefficient NaN"));
 }
+
+/// A model's fields are public, so they can hold numbers no LP can (the
+/// readers and setters refuse them). Every analysis returns an error for
+/// these instead of panicking in the solver.
+#[test]
+fn analyses_refuse_numbers_set_directly() {
+    type Corrupt = fn(&mut Model);
+    let corruptions: [(&str, Corrupt); 9] = [
+        ("lower bound +inf", |m| m.reactions[0].lower_bound = f64::INFINITY),
+        ("upper bound -inf", |m| m.reactions[0].upper_bound = f64::NEG_INFINITY),
+        ("NaN lower bound", |m| m.reactions[0].lower_bound = f64::NAN),
+        ("lower above upper", |m| (m.reactions[0].lower_bound, m.reactions[0].upper_bound) = (5.0, 1.0)),
+        ("NaN objective", |m| m.reactions[0].objective_coefficient = f64::NAN),
+        ("infinite stoichiometry", |m| m.reactions[0].metabolites[0].1 = f64::INFINITY),
+        ("metabolite index out of range", |m| m.reactions[0].metabolites[0].0 = 1_000_000),
+        ("constraint lower above upper", |m| {
+            let pgi = m.require_reaction("PGI").unwrap();
+            m.add_constraint(fluxome::Constraint {
+                id: "c".into(),
+                reactions: vec![(pgi, 1.0)],
+                upper_bound: 10.0,
+                ..Default::default()
+            })
+            .unwrap();
+            let c = m.constraints.last_mut().unwrap();
+            (c.lower_bound, c.upper_bound) = (10.0, 0.0);
+        }),
+        ("constraint reaction out of range", |m| {
+            let pgi = m.require_reaction("PGI").unwrap();
+            m.add_constraint(fluxome::Constraint {
+                id: "c".into(),
+                reactions: vec![(pgi, 1.0)],
+                upper_bound: 10.0,
+                ..Default::default()
+            })
+            .unwrap();
+            m.constraints.last_mut().unwrap().reactions[0].0 = 1_000_000;
+        }),
+    ];
+    for (what, corrupt) in corruptions {
+        let mut m = ecoli("json");
+        corrupt(&mut m);
+        let fails = |name: &str, r: Result<(), Error>| assert!(matches!(r, Err(Error::Model(_))), "{what}: {name} gave {r:?}");
+        fails("fba", m.fba().map(drop));
+        fails("pfba", m.pfba().run().map(drop));
+        fails("fva", m.fva().run().map(drop));
+        fails("deletions", m.deletions().run().map(drop));
+        fails("envelope", m.envelope("EX_ac_e").run().map(drop));
+    }
+}

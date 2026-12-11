@@ -88,7 +88,10 @@ impl<A: Threaded, B: Threaded> Threaded for (A, B) {
 pub(crate) fn problem_for(model: &Model, solver: Option<Solver>) -> Result<FluxProblem, Error> {
     match solver {
         Some(s) => FluxProblem::with_solver(model, s),
-        None => Ok(FluxProblem::new(model)),
+        None => {
+            crate::problem::check_lp(model)?;
+            Ok(FluxProblem::new(model))
+        }
     }
 }
 
