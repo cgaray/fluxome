@@ -157,6 +157,21 @@ def test_add_reaction():
     assert len(m.reactions) == n and "x" not in m.metabolites
 
 
+def test_fba_after_replacing_a_reaction_reports_the_new_id():
+    # the cached LP must not outlive a change of ids with the same shape (#4)
+    m = fluxome.Model("toy")
+    m.add_reaction("in", "-> a", bounds=(0, 10))
+    m.add_reaction("out", "a ->", bounds=(0, 1000))
+    m.objective = "out"
+    assert m.fba()["out"] == pytest.approx(10)
+    m.remove_reactions(["out"])
+    m.add_reaction("secrete", "a ->", bounds=(0, 1000))
+    m.objective = "secrete"
+    s = m.fba()
+    assert set(s.fluxes) == {"in", "secrete"}
+    assert s["secrete"] == pytest.approx(10)
+
+
 def test_objective(model):
     model.objective = "ATPM"
     assert model.objective == {"ATPM": 1.0}

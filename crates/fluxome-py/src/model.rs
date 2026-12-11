@@ -43,12 +43,16 @@ impl From<Model> for PyModel {
     }
 }
 
-/// A hash of the LP's structure: sizes, stoichiometry, constraints and
-/// solver; not bounds or objective, which a cached problem updates.
+/// A hash of the LP's structure: ids, stoichiometry, constraints and the
+/// solver that will be used; not bounds or objective, which a cached problem
+/// updates. The ids matter because a solution names its fluxes by them.
 fn structure_key(m: &Model, solver: Option<Solver>) -> u64 {
     let mut h = DefaultHasher::new();
-    solver.hash(&mut h);
+    solver.unwrap_or_else(fluxome::solver::default_solver).hash(&mut h);
     (m.num_reactions(), m.num_metabolites(), m.constraints.len()).hash(&mut h);
+    m.reaction_ids().iter().for_each(|id| id.hash(&mut h));
+    m.metabolite_ids().iter().for_each(|id| id.hash(&mut h));
+    m.constraint_ids().iter().for_each(|id| id.hash(&mut h));
     for r in &m.reactions {
         for &(i, c) in &r.metabolites {
             (i, c.to_bits()).hash(&mut h);
