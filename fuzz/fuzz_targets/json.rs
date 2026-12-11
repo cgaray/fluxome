@@ -13,8 +13,8 @@ fuzz_target!(|data: &[u8]| {
     }
     let written = json::to_string(&model).expect("a model that was read can be written");
     let again = json::parse(&written).expect("a written model reads back");
-    assert_eq!(model.reactions, again.reactions);
-    assert_eq!(model.metabolites, again.metabolites);
-    assert_eq!(model.genes, again.genes);
-    assert_eq!(model.constraints, again.constraints);
+    assert_eq!(model.reactions(), again.reactions());
+    assert_eq!(model.metabolites(), again.metabolites());
+    assert_eq!(model.genes(), again.genes());
+    assert_eq!(model.constraints(), again.constraints());
 });
