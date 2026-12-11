@@ -87,7 +87,7 @@ jobs:
         with:
           repository: cgaray/feasible
           path: feasible
-      - uses: dtolnay/rust-toolchain@1.88
+      - uses: dtolnay/rust-toolchain@1.120
       - run: cargo update -p feasible
       - run: cargo check --workspace --all-targets --locked
 

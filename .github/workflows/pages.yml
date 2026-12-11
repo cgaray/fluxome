@@ -58,8 +58,8 @@ jobs:
           cp crates/fluxome/tests/data/e_coli_core.json site/
           mdbook build book --dest-dir "$PWD/site/book" 2>&1 | tee build.log
           ! grep -q ERROR build.log
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: fluxome/site
 
@@ -71,4 +71,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
