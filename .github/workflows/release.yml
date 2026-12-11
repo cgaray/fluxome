@@ -1,16 +1,21 @@
 name: Release
 
 # On a v* tag: wheels for Linux, macOS and Windows plus an sdist, then
-# fluxome on PyPI and the fluxome and fluxome-cli crates on crates.io.
+# fluxome on PyPI and the fluxome and fluxome-cli crates on crates.io; and
+# the `fluxome` command line for the same platforms, attached to a GitHub
+# release with a Homebrew formula that goes to cgaray/homebrew-tap
+# (`brew install cgaray/tap/fluxome`).
 # Everything builds against feasible from crates.io (scripts/release-prep.sh).
 #
 # Setup, once:
 # - PyPI: a trusted publisher for this repository, workflow release.yml,
 #   environment pypi.
 # - crates.io: the secret CARGO_REGISTRY_TOKEN.
+# - Homebrew: the secret HOMEBREW_TAP_TOKEN, allowed to push to
+#   cgaray/homebrew-tap (without it, the tap update is skipped).
 #
-# Run it by hand (workflow_dispatch) to build and smoke-test the wheels
-# without publishing.
+# Run it by hand (workflow_dispatch) to build and smoke-test the wheels and
+# the command line without publishing.
 on:
   push:
     tags: ["v*"]
@@ -18,6 +23,11 @@ on:
 
 permissions:
   contents: read
+
+# a release is never cancelled halfway; runs for the same tag queue instead
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   wheels:
@@ -95,3 +105,138 @@ jobs:
       - run: cargo publish --workspace --allow-dirty
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  # The `fluxome` binary, as fluxome-<version>-<target>.tar.gz (.zip on
+  # Windows) with the README and licenses
+  cli:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, smoke: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, smoke: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, smoke: true }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe, smoke: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/release-prep.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release -p fluxome-cli --target ${{ matrix.target }}
+      - name: Smoke test (e_coli_core growth)
+        if: matrix.smoke
+        run: |
+          target/${{ matrix.target }}/release/fluxome${{ matrix.ext }} fba crates/fluxome/tests/data/e_coli_core.json | tee out.txt
+          grep -q '^# objective.0\.87392' out.txt
+      - name: Package
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          dir="fluxome-$version-${{ matrix.target }}"
+          mkdir -p "$dir" dist
+          cp README.md LICENSE-MIT LICENSE-APACHE "target/${{ matrix.target }}/release/fluxome${{ matrix.ext }}" "$dir/"
+          if [ "${{ runner.os }}" = Windows ]; then
+            7z a -tzip "dist/$dir.zip" "$dir" > /dev/null
+          else
+            tar -czf "dist/$dir.tar.gz" "$dir"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist
+
+  github:
+    if: github.ref_type == 'tag'
+    needs: [cli, wheels, sdist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cli-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums and Homebrew formula
+        working-directory: dist
+        run: |
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+          version="${GITHUB_REF_NAME#v}"
+          sha() { awk -v t="$1" '$2 ~ t {print $1}' SHA256SUMS; }
+          url="https://github.com/cgaray/fluxome/releases/download/v$version/fluxome-$version"
+          cat > fluxome.rb <<EOF
+          class Fluxome < Formula
+            desc "Constraint-based metabolic modeling: FBA, FVA, gene deletions and more"
+            homepage "https://github.com/cgaray/fluxome"
+            version "$version"
+            license any_of: ["MIT", "Apache-2.0"]
+
+            on_macos do
+              on_arm do
+                url "$url-aarch64-apple-darwin.tar.gz"
+                sha256 "$(sha aarch64-apple-darwin)"
+              end
+              on_intel do
+                url "$url-x86_64-apple-darwin.tar.gz"
+                sha256 "$(sha x86_64-apple-darwin)"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "$url-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "$(sha x86_64-unknown-linux-gnu)"
+              end
+              on_arm do
+                url "$url-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "$(sha aarch64-unknown-linux-gnu)"
+              end
+            end
+
+            def install
+              bin.install "fluxome"
+            end
+
+            test do
+              (testpath/"t.json").write <<~JSON
+                {"id": "t", "genes": [],
+                 "metabolites": [{"id": "a", "compartment": "c"}],
+                 "reactions": [
+                   {"id": "EX_a", "metabolites": {"a": -1}, "lower_bound": -3, "upper_bound": 0},
+                   {"id": "use", "metabolites": {"a": -1}, "lower_bound": 0, "upper_bound": 1000,
+                    "objective_coefficient": 1}]}
+              JSON
+              assert_match(/^# objective\t3$/, shell_output("#{bin}/fluxome fba #{testpath}/t.json"))
+            end
+          end
+          EOF
+          cat fluxome.rb
+          grep -q 'sha256 ""' fluxome.rb && { echo "a checksum is missing" >&2; exit 1; } || true
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+      - name: Update the Homebrew tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not set: skipping the cgaray/homebrew-tap update"
+            exit 0
+          fi
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/cgaray/homebrew-tap.git" tap
+          cp dist/fluxome.rb tap/Formula/fluxome.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/fluxome.rb
+          git diff --cached --quiet && { echo "the formula is up to date"; exit 0; }
+          git commit -m "fluxome ${GITHUB_REF_NAME#v}"
+          git push origin HEAD
