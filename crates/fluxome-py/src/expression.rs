@@ -200,7 +200,7 @@ impl PyExpression {
         let m = &model.inner;
         let values = self.inner.reaction_values(m, combine(and_, "and_")?, combine(or_, "or_")?);
         let d = PyDict::new(py);
-        for (r, v) in m.reactions.iter().zip(values) {
+        for (r, v) in m.reactions().iter().zip(values) {
             if let Some(v) = v {
                 d.set_item(&r.id, v)?;
             }

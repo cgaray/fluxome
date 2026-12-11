@@ -50,17 +50,17 @@ impl From<Model> for PyModel {
 fn structure_key(m: &Model, solver: Option<Solver>) -> u64 {
     let mut h = DefaultHasher::new();
     solver.unwrap_or_else(fluxome::solver::default_solver).hash(&mut h);
-    (m.num_reactions(), m.num_metabolites(), m.constraints.len()).hash(&mut h);
+    (m.num_reactions(), m.num_metabolites(), m.constraints().len()).hash(&mut h);
     m.reaction_ids().iter().for_each(|id| id.hash(&mut h));
     m.metabolite_ids().iter().for_each(|id| id.hash(&mut h));
     m.constraint_ids().iter().for_each(|id| id.hash(&mut h));
-    for r in &m.reactions {
+    for r in m.reactions() {
         for &(i, c) in &r.metabolites {
             (i, c.to_bits()).hash(&mut h);
         }
         usize::MAX.hash(&mut h);
     }
-    for c in &m.constraints {
+    for c in m.constraints() {
         for &(j, a) in &c.reactions {
             (j, a.to_bits()).hash(&mut h);
         }
@@ -71,13 +71,13 @@ fn structure_key(m: &Model, solver: Option<Solver>) -> u64 {
 
 /// Brings a cached problem's bounds and objective up to date with `m`.
 fn sync(p: &mut FluxProblem, m: &Model) -> Result<(), Error> {
-    for (j, r) in m.reactions.iter().enumerate() {
+    for (j, r) in m.reactions().iter().enumerate() {
         if p.bounds(j)? != (r.lower_bound, r.upper_bound) {
             p.set_bounds(j, (r.lower_bound, r.upper_bound))?;
         }
     }
     let objective: Vec<(usize, f64)> = m
-        .reactions
+        .reactions()
         .iter()
         .enumerate()
         .filter(|(_, r)| r.objective_coefficient != 0.0)
@@ -255,7 +255,7 @@ impl PyModel {
     #[getter]
     fn objective<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let d = PyDict::new(py);
-        for r in self.inner.reactions.iter().filter(|r| r.objective_coefficient != 0.0) {
+        for r in self.inner.reactions().iter().filter(|r| r.objective_coefficient != 0.0) {
             d.set_item(&r.id, r.objective_coefficient)?;
         }
         Ok(d)
@@ -1093,7 +1093,7 @@ impl PyModel {
     /// compartment, without demands and sinks.
     #[getter]
     fn exchanges(&self) -> Vec<String> {
-        self.inner.exchanges().into_iter().map(|j| self.inner.reactions[j].id.clone()).collect()
+        self.inner.exchanges().into_iter().map(|j| self.inner.reactions()[j].id.clone()).collect()
     }
 }
 
@@ -1246,7 +1246,7 @@ impl PyReaction {
 
     fn set_bounds(&self, py: Python<'_>, lower: Option<f64>, upper: Option<f64>) -> PyResult<()> {
         self.write(py, |m, j| {
-            let r = &mut m.reactions[j];
+            let r = &mut m.reactions_mut()[j];
             let (lo, hi) = (lower.unwrap_or(r.lower_bound), upper.unwrap_or(r.upper_bound));
             check_bounds(&r.id, lo, hi)?;
             (r.lower_bound, r.upper_bound) = (lo, hi);
@@ -1264,13 +1264,13 @@ impl PyReaction {
 
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<String> {
-        self.read(py, |m, j| m.reactions[j].name.clone())
+        self.read(py, |m, j| m.reactions()[j].name.clone())
     }
 
     #[setter]
     fn set_name(&self, py: Python<'_>, name: String) -> PyResult<()> {
         self.write(py, |m, j| {
-            m.reactions[j].name = name;
+            m.reactions_mut()[j].name = name;
             Ok(())
         })
     }
@@ -1280,13 +1280,13 @@ impl PyReaction {
     /// str or a list) to change them.
     #[getter]
     fn annotation(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
-        self.read(py, |m, j| annotation_out(&m.reactions[j].annotation))
+        self.read(py, |m, j| annotation_out(&m.reactions()[j].annotation))
     }
 
     #[setter]
     fn set_annotation(&self, py: Python<'_>, annotation: BTreeMap<String, Text>) -> PyResult<()> {
         self.write(py, |m, j| {
-            m.reactions[j].annotation = annotation_in(annotation);
+            m.reactions_mut()[j].annotation = annotation_in(annotation);
             Ok(())
         })
     }
@@ -1295,20 +1295,20 @@ impl PyReaction {
     /// assign a dict to change them.
     #[getter]
     fn notes(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
-        self.read(py, |m, j| notes_out(&m.reactions[j].notes))
+        self.read(py, |m, j| notes_out(&m.reactions()[j].notes))
     }
 
     #[setter]
     fn set_notes(&self, py: Python<'_>, notes: BTreeMap<String, Text>) -> PyResult<()> {
         self.write(py, |m, j| {
-            m.reactions[j].notes = notes_in(notes);
+            m.reactions_mut()[j].notes = notes_in(notes);
             Ok(())
         })
     }
 
     #[getter]
     fn lower_bound(&self, py: Python<'_>) -> PyResult<f64> {
-        self.read(py, |m, j| m.reactions[j].lower_bound)
+        self.read(py, |m, j| m.reactions()[j].lower_bound)
     }
 
     #[setter]
@@ -1318,7 +1318,7 @@ impl PyReaction {
 
     #[getter]
     fn upper_bound(&self, py: Python<'_>) -> PyResult<f64> {
-        self.read(py, |m, j| m.reactions[j].upper_bound)
+        self.read(py, |m, j| m.reactions()[j].upper_bound)
     }
 
     #[setter]
@@ -1330,7 +1330,7 @@ impl PyReaction {
     /// `r.bounds = (-10, 10)`.
     #[getter]
     fn bounds(&self, py: Python<'_>) -> PyResult<(f64, f64)> {
-        self.read(py, |m, j| (m.reactions[j].lower_bound, m.reactions[j].upper_bound))
+        self.read(py, |m, j| (m.reactions()[j].lower_bound, m.reactions()[j].upper_bound))
     }
 
     #[setter(bounds)]
@@ -1365,10 +1365,10 @@ impl PyReaction {
     #[getter]
     fn genes(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         let genes = self.read(py, |m, j| {
-            let mut g = m.reactions[j].gpr.as_ref().map(|g| g.genes()).unwrap_or_default();
+            let mut g = m.reactions()[j].gpr.as_ref().map(|g| g.genes()).unwrap_or_default();
             g.sort_unstable();
             g.dedup();
-            g.into_iter().map(|i| (i, m.genes[i].id.clone())).collect::<Vec<_>>()
+            g.into_iter().map(|i| (i, m.genes()[i].id.clone())).collect::<Vec<_>>()
         })?;
         genes.iter().map(|(i, id)| handle(py, &self.model, Kind::Gene, *i, id)).collect()
     }
@@ -1387,13 +1387,13 @@ impl PyReaction {
 
     #[getter]
     fn subsystem(&self, py: Python<'_>) -> PyResult<String> {
-        self.read(py, |m, j| m.reactions[j].subsystem.clone())
+        self.read(py, |m, j| m.reactions()[j].subsystem.clone())
     }
 
     #[setter]
     fn set_subsystem(&self, py: Python<'_>, subsystem: String) -> PyResult<()> {
         self.write(py, |m, j| {
-            m.reactions[j].subsystem = subsystem;
+            m.reactions_mut()[j].subsystem = subsystem;
             Ok(())
         })
     }
@@ -1402,7 +1402,7 @@ impl PyReaction {
     #[getter]
     fn metabolites<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let terms = self.read(py, |m, j| {
-            m.reactions[j].metabolites.iter().map(|&(i, c)| (m.metabolites[i].id.clone(), c)).collect::<Vec<_>>()
+            m.reactions()[j].metabolites.iter().map(|&(i, c)| (m.metabolites()[i].id.clone(), c)).collect::<Vec<_>>()
         })?;
         let d = PyDict::new(py);
         for (id, c) in terms {
@@ -1413,14 +1413,14 @@ impl PyReaction {
 
     #[getter]
     fn objective_coefficient(&self, py: Python<'_>) -> PyResult<f64> {
-        self.read(py, |m, j| m.reactions[j].objective_coefficient)
+        self.read(py, |m, j| m.reactions()[j].objective_coefficient)
     }
 
     #[setter]
     fn set_objective_coefficient(&self, py: Python<'_>, c: f64) -> PyResult<()> {
         self.write(py, |m, j| {
-            finite(&m.reactions[j].id, c)?;
-            m.reactions[j].objective_coefficient = c;
+            finite(&m.reactions()[j].id, c)?;
+            m.reactions_mut()[j].objective_coefficient = c;
             Ok(())
         })
     }
@@ -1428,13 +1428,13 @@ impl PyReaction {
     /// Whether the flux can be negative and positive.
     #[getter]
     fn reversibility(&self, py: Python<'_>) -> PyResult<bool> {
-        self.read(py, |m, j| m.reactions[j].is_reversible())
+        self.read(py, |m, j| m.reactions()[j].is_reversible())
     }
 
     /// Whether this is an exchange, demand or sink (one metabolite).
     #[getter]
     fn boundary(&self, py: Python<'_>) -> PyResult<bool> {
-        self.read(py, |m, j| m.reactions[j].is_boundary())
+        self.read(py, |m, j| m.reactions()[j].is_boundary())
     }
 
     /// Blocks the reaction: bounds `(0, 0)`.
@@ -1476,7 +1476,7 @@ impl PyMetabolite {
     fn write(&self, py: Python<'_>, f: impl FnOnce(&mut fluxome::Metabolite)) -> PyResult<()> {
         let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let i = locate(m.inner.metabolite_ids(), &self.id, self.index, "metabolite")?;
-        f(&mut m.inner.metabolites[i]);
+        f(&mut m.inner.metabolites_mut()[i]);
         Ok(())
     }
 }
@@ -1490,7 +1490,7 @@ impl PyMetabolite {
 
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<String> {
-        self.read(py, |m, i| m.metabolites[i].name.clone())
+        self.read(py, |m, i| m.metabolites()[i].name.clone())
     }
 
     #[setter]
@@ -1502,7 +1502,7 @@ impl PyMetabolite {
     /// in cobrapy; a copy: assign a dict to change them.
     #[getter]
     fn annotation(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
-        self.read(py, |m, i| annotation_out(&m.metabolites[i].annotation))
+        self.read(py, |m, i| annotation_out(&m.metabolites()[i].annotation))
     }
 
     #[setter]
@@ -1513,7 +1513,7 @@ impl PyMetabolite {
     /// Free-form notes; a copy: assign a dict to change them.
     #[getter]
     fn notes(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
-        self.read(py, |m, i| notes_out(&m.metabolites[i].notes))
+        self.read(py, |m, i| notes_out(&m.metabolites()[i].notes))
     }
 
     #[setter]
@@ -1523,7 +1523,7 @@ impl PyMetabolite {
 
     #[getter]
     fn compartment(&self, py: Python<'_>) -> PyResult<String> {
-        self.read(py, |m, i| m.metabolites[i].compartment.clone())
+        self.read(py, |m, i| m.metabolites()[i].compartment.clone())
     }
 
     #[setter]
@@ -1534,7 +1534,7 @@ impl PyMetabolite {
     /// The chemical formula, e.g. `"C6H12O6"`, or `None`.
     #[getter]
     fn formula(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        self.read(py, |m, i| m.metabolites[i].formula.clone())
+        self.read(py, |m, i| m.metabolites()[i].formula.clone())
     }
 
     #[setter]
@@ -1544,7 +1544,7 @@ impl PyMetabolite {
 
     #[getter]
     fn charge(&self, py: Python<'_>) -> PyResult<Option<i32>> {
-        self.read(py, |m, i| m.metabolites[i].charge)
+        self.read(py, |m, i| m.metabolites()[i].charge)
     }
 
     #[setter]
@@ -1556,7 +1556,7 @@ impl PyMetabolite {
     #[getter]
     fn reactions(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         let rs = self.read(py, |m, i| {
-            m.reactions
+            m.reactions()
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| r.metabolites.iter().any(|&(k, _)| k == i))
@@ -1601,7 +1601,7 @@ impl PyGene {
     fn write(&self, py: Python<'_>, f: impl FnOnce(&mut fluxome::Gene)) -> PyResult<()> {
         let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let g = locate(m.inner.gene_ids(), &self.id, self.index, "gene")?;
-        f(&mut m.inner.genes[g]);
+        f(&mut m.inner.genes_mut()[g]);
         Ok(())
     }
 }
@@ -1615,7 +1615,7 @@ impl PyGene {
 
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<String> {
-        self.read(py, |m, g| m.genes[g].name.clone())
+        self.read(py, |m, g| m.genes()[g].name.clone())
     }
 
     #[setter]
@@ -1627,7 +1627,7 @@ impl PyGene {
     /// cobrapy; a copy: assign a dict to change them.
     #[getter]
     fn annotation(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
-        self.read(py, |m, g| annotation_out(&m.genes[g].annotation))
+        self.read(py, |m, g| annotation_out(&m.genes()[g].annotation))
     }
 
     #[setter]
@@ -1638,7 +1638,7 @@ impl PyGene {
     /// Free-form notes; a copy: assign a dict to change them.
     #[getter]
     fn notes(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
-        self.read(py, |m, g| notes_out(&m.genes[g].notes))
+        self.read(py, |m, g| notes_out(&m.genes()[g].notes))
     }
 
     #[setter]
@@ -1650,7 +1650,7 @@ impl PyGene {
     #[getter]
     fn reactions(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         let rs = self.read(py, |m, g| {
-            m.reactions
+            m.reactions()
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| r.gpr.as_ref().is_some_and(|x| x.genes().contains(&g)))

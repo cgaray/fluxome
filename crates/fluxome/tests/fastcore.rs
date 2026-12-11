@@ -26,7 +26,7 @@ fn fastcore_builds_a_small_consistent_model_around_the_core() {
     // a consistent starting model
     let consistent = full.fastcc().run().unwrap();
     let mut m = full.clone();
-    let drop: Vec<String> = full.reactions.iter().map(|r| r.id.clone()).filter(|id| !consistent.contains(id)).collect();
+    let drop: Vec<String> = full.reactions().iter().map(|r| r.id.clone()).filter(|id| !consistent.contains(id)).collect();
     m.remove_reactions(&drop).unwrap();
     let core = ["PGK", "PYK", "CS", "BIOMASS_Ecoli_core_w_GAM"];
     let kept = m.fastcore(core).run().unwrap();
@@ -36,7 +36,7 @@ fn fastcore_builds_a_small_consistent_model_around_the_core() {
     assert!(kept.len() < m.num_reactions(), "{} of {}", kept.len(), m.num_reactions());
     // the kept reactions form a consistent model on their own
     let mut small = m.clone();
-    let others: Vec<String> = m.reactions.iter().map(|r| r.id.clone()).filter(|id| !kept.contains(id)).collect();
+    let others: Vec<String> = m.reactions().iter().map(|r| r.id.clone()).filter(|id| !kept.contains(id)).collect();
     small.remove_reactions(&others).unwrap();
     let mut a = small.fastcc().run().unwrap();
     let mut b = kept.clone();

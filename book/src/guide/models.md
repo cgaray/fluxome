@@ -1,17 +1,26 @@
 # Models
 
-A `Model` holds compartments, metabolites, reactions and genes in vectors, in the order they were added:
+A `Model` holds compartments, metabolites, reactions and genes in lists, in the order they were added:
 
-| Field | Type | Contents |
+| List | Read | Each has |
 |---|---|---|
-| `metabolites` | `Vec<Metabolite>` | `id`, `name`, `compartment`, `formula`, `charge`, `annotation` |
-| `reactions` | `Vec<Reaction>` | `id`, `name`, `metabolites`, `lower_bound`, `upper_bound`, `objective_coefficient`, `gpr`, `subsystem`, `annotation` |
-| `genes` | `Vec<Gene>` | `id`, `name`, `annotation` |
-| `constraints` | `Vec<Constraint>` | linear rows beyond mass balance ([Extra constraints](constraints.md)) |
-| `compartments` | `Vec<Compartment>` | `id`, `name` |
-| `maximize` | `bool` | the objective's sense; models read from files maximize |
+| metabolites | `model.metabolites()` | `id`, `name`, `compartment`, `formula`, `charge`, `annotation` |
+| reactions | `model.reactions()` | `id`, `name`, `metabolites`, `lower_bound`, `upper_bound`, `objective_coefficient`, `gpr`, `subsystem`, `annotation` |
+| genes | `model.genes()` | `id`, `name`, `annotation` |
+| constraints | `model.constraints()` | linear rows beyond mass balance ([Extra constraints](constraints.md)) |
+| compartments | `model.compartments()` | `id`, `name` |
 
-The fields are public, so you can read anything and change values in place: `model.reactions[j].upper_bound = 5.0`. Add entities only through the methods below, which keep the id lookups in step.
+`model.maximize` is the objective's sense; models read from files maximize.
+
+The lists are read-only slices. To change values in place, use `reactions_mut()` (and `metabolites_mut()`, `genes_mut()`, `constraints_mut()`, `compartments_mut()`):
+
+```rust,noplayground
+model.set_bounds("EX_o2_e", 0.0..)?;                 // checked: Err for lower > upper
+model.reactions_mut()[j].name = "glucokinase".into();
+model.reactions_mut()[j].id = "GLK".into();          // lookups follow the new id
+```
+
+`reactions_mut()` gives a slice, so it can change every field but not the number of reactions. Reactions, metabolites, genes and constraints are added and removed only with the methods below, because other parts of the model refer to them by index: a reaction's metabolites, a gene rule's genes, a constraint's reactions. The methods keep those indices right. Renaming two reactions to the same id panics.
 
 ## Ids and indices
 
@@ -19,7 +28,7 @@ Everything that names an entity accepts its id or its index: `"PGK"`, a `String`
 
 ```rust,noplayground
 let j = model.require_reaction("PGK")?;   // index, or an error
-let pgk = &model.reactions[j];
+let pgk = &model.reactions()[j];
 model.require_reaction("pgk")?;            // Err: no reaction "pgk" (did you mean "PGK"?)
 model.reaction_index("PGK");               // Option<usize>, no error
 ```

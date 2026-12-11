@@ -95,7 +95,7 @@ fn model() -> impl Strategy<Value = Model> {
 fn assert_optimal(model: &Model, sol: &Solution) {
     let mut balance = vec![0.0; model.num_metabolites()];
     let mut sty = vec![0.0; model.num_reactions()];
-    for (j, r) in model.reactions.iter().enumerate() {
+    for (j, r) in model.reactions().iter().enumerate() {
         let v = sol[j];
         assert!(v >= r.lower_bound - TOL && v <= r.upper_bound + TOL, "{} = {v} outside its bounds", r.id);
         for &(i, a) in &r.metabolites {
@@ -104,9 +104,9 @@ fn assert_optimal(model: &Model, sol: &Solution) {
         }
     }
     for (i, b) in balance.iter().enumerate() {
-        assert!(b.abs() < TOL, "{} is out of balance by {b}", model.metabolites[i].id);
+        assert!(b.abs() < TOL, "{} is out of balance by {b}", model.metabolites()[i].id);
     }
-    for (j, r) in model.reactions.iter().enumerate() {
+    for (j, r) in model.reactions().iter().enumerate() {
         let d = sol.reduced_cost(j).unwrap();
         assert!((d - (r.objective_coefficient - sty[j])).abs() < TOL, "{}: reduced cost {d}", r.id);
         let (at_lower, at_upper) = ((sol[j] - r.lower_bound).abs() < TOL, (sol[j] - r.upper_bound).abs() < TOL);
@@ -135,7 +135,7 @@ fn assert_same(a: &Model, b: &Model, format: &str) {
         "{format}: metabolite ids"
     );
     assert_eq!(a.gene_ids().iter().collect::<Vec<_>>(), b.gene_ids().iter().collect::<Vec<_>>(), "{format}: gene ids");
-    for (x, y) in a.reactions.iter().zip(&b.reactions) {
+    for (x, y) in a.reactions().iter().zip(b.reactions()) {
         assert!(
             (x.lower_bound - y.lower_bound).abs() < TOL && (x.upper_bound - y.upper_bound).abs() < TOL,
             "{format}: bounds of {}",
@@ -196,7 +196,7 @@ proptest! {
         // a deletion fixes fluxes at zero, which only restricts the model
         // when zero was allowed: a reaction forced to carry flux, once
         // deleted, can free others
-        let restricts = model.reactions.iter().all(|r| r.lower_bound <= 0.0 && r.upper_bound >= 0.0);
+        let restricts = model.reactions().iter().all(|r| r.lower_bound <= 0.0 && r.upper_bound >= 0.0);
         for d in res.iter() {
             if let (true, Some(z)) = (restricts, d.objective) {
                 prop_assert!(z <= res.wild_type + TOL, "deleting {d} raised the optimum to {z}");
@@ -233,7 +233,7 @@ fn generated_models_are_varied() {
     for _ in 0..n {
         let m = model().new_tree(&mut runner).unwrap().current();
         let feasible = m.fba().is_ok_and(|s| s.objective.abs() > 1e-9);
-        let zero_allowed = m.reactions.iter().all(|r| r.lower_bound <= 0.0 && r.upper_bound >= 0.0);
+        let zero_allowed = m.reactions().iter().all(|r| r.lower_bound <= 0.0 && r.upper_bound >= 0.0);
         nonzero += feasible as usize;
         restricting += (feasible && zero_allowed) as usize;
         forced += !zero_allowed as usize;

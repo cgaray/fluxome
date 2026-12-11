@@ -98,11 +98,11 @@ pub struct Constraint {
 pub struct Model {
     pub id: String,
     pub name: String,
-    pub compartments: Vec<Compartment>,
-    pub metabolites: Vec<Metabolite>,
-    pub reactions: Vec<Reaction>,
-    pub genes: Vec<Gene>,
-    pub constraints: Vec<Constraint>,
+    pub(crate) compartments: Vec<Compartment>,
+    pub(crate) metabolites: Vec<Metabolite>,
+    pub(crate) reactions: Vec<Reaction>,
+    pub(crate) genes: Vec<Gene>,
+    pub(crate) constraints: Vec<Constraint>,
     /// Maximize (true, the default for models read from files) or minimize
     /// the reactions' objective coefficients.
     pub maximize: bool,
@@ -134,6 +134,70 @@ impl Model {
             gene_ids: Ids::new("gene"),
             constraint_ids: Ids::new("constraint"),
         }
+    }
+
+    pub fn compartments(&self) -> &[Compartment] {
+        &self.compartments
+    }
+
+    pub fn metabolites(&self) -> &[Metabolite] {
+        &self.metabolites
+    }
+
+    pub fn reactions(&self) -> &[Reaction] {
+        &self.reactions
+    }
+
+    pub fn genes(&self) -> &[Gene] {
+        &self.genes
+    }
+
+    pub fn constraints(&self) -> &[Constraint] {
+        &self.constraints
+    }
+
+    /// The compartments, to change freely: metabolites name theirs by id.
+    pub fn compartments_mut(&mut self) -> &mut Vec<Compartment> {
+        &mut self.compartments
+    }
+
+    /// The metabolites, to change their fields; see [`Model::reactions_mut`].
+    pub fn metabolites_mut(&mut self) -> ItemsMut<'_, Metabolite> {
+        ItemsMut { items: &mut self.metabolites, ids: &mut self.met_ids }
+    }
+
+    /// The reactions, to change their fields: names, bounds, annotations,
+    /// even ids. A slice, so reactions are only added and removed with
+    /// [`Model::add_reaction`] and [`Model::remove_reactions`], which keep
+    /// the indices that refer to them right. Changed ids take effect when the
+    /// returned value is dropped.
+    ///
+    /// # Panics
+    ///
+    /// When dropped, if two reactions have the same id.
+    pub fn reactions_mut(&mut self) -> ItemsMut<'_, Reaction> {
+        ItemsMut { items: &mut self.reactions, ids: &mut self.rxn_ids }
+    }
+
+    /// The genes, to change their fields; see [`Model::reactions_mut`].
+    pub fn genes_mut(&mut self) -> ItemsMut<'_, Gene> {
+        ItemsMut { items: &mut self.genes, ids: &mut self.gene_ids }
+    }
+
+    /// The constraints, to change their fields; see [`Model::reactions_mut`].
+    pub fn constraints_mut(&mut self) -> ItemsMut<'_, Constraint> {
+        ItemsMut { items: &mut self.constraints, ids: &mut self.constraint_ids }
+    }
+
+    /// Sets a reaction's flux bounds: `0.0..=10.0`, `..=5.0`, `-1000.0..`,
+    /// a single value (fixed), or a `(lower, upper)` pair.
+    pub fn set_bounds(&mut self, reaction: impl Key, bounds: impl IntoBounds) -> Result<(), Error> {
+        let j = self.require_reaction(reaction)?;
+        let (lower, upper) = bounds.into_bounds();
+        let r = &mut self.reactions[j];
+        check_bounds("reaction", &r.id, lower, upper)?;
+        (r.lower_bound, r.upper_bound) = (lower, upper);
+        Ok(())
     }
 
     pub fn num_metabolites(&self) -> usize {
@@ -403,6 +467,58 @@ impl Model {
             .filter(|(_, r)| r.gpr.as_ref().is_some_and(|g| !g.is_active(&active)))
             .map(|(j, _)| j)
             .collect()
+    }
+}
+
+/// Something with an id: what [`ItemsMut`] keeps an index of.
+pub trait Identified {
+    fn id(&self) -> &str;
+}
+
+macro_rules! identified {
+    ($($t:ty),*) => {$(
+        impl Identified for $t {
+            fn id(&self) -> &str {
+                &self.id
+            }
+        }
+    )*};
+}
+identified!(Metabolite, Reaction, Gene, Constraint);
+
+/// A model's metabolites, reactions, genes or constraints, to change their
+/// fields: a slice (see [`Model::reactions_mut`]). When dropped, it brings the
+/// model's index of ids up to date.
+pub struct ItemsMut<'a, T: Identified> {
+    items: &'a mut Vec<T>,
+    ids: &'a mut Ids,
+}
+
+impl<T: Identified> std::ops::Deref for ItemsMut<'_, T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        self.items
+    }
+}
+
+impl<T: Identified> std::ops::DerefMut for ItemsMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.items
+    }
+}
+
+impl<T: Identified> Drop for ItemsMut<'_, T> {
+    fn drop(&mut self) {
+        if self.items.iter().enumerate().all(|(i, x)| self.ids.id(i) == x.id()) {
+            return;
+        }
+        let ids = Ids::from_iter(self.ids.kind(), self.items.iter().map(Identified::id));
+        if ids.len() < self.items.len() && !std::thread::panicking() {
+            let mut seen = std::collections::HashSet::new();
+            let twice = self.items.iter().map(Identified::id).find(|id| !seen.insert(*id)).unwrap_or_default();
+            panic!("two {}s have the id {twice:?}", self.ids.kind());
+        }
+        *self.ids = ids;
     }
 }
 

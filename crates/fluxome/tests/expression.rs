@@ -36,7 +36,7 @@ fn routes(a: f64, b: f64) -> Expression {
 
 /// Deterministic pseudo-random expression for every gene of `m`, in [1, 100].
 fn synthetic(m: &Model) -> Expression {
-    m.genes.iter().enumerate().map(|(i, g)| (g.id.clone(), 1.0 + ((i * 7919 + 13) % 100) as f64)).collect()
+    m.genes().iter().enumerate().map(|(i, g)| (g.id.clone(), 1.0 + ((i * 7919 + 13) % 100) as f64)).collect()
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -96,7 +96,7 @@ fn eflux_on_two_routes() {
     assert_eq!(scales[1], Some(1.0));
     // the bounds are those of the constrained model
     let constrained = m.eflux(&e).model().unwrap();
-    assert_eq!(constrained.reactions[3].upper_bound, 2.0);
+    assert_eq!(constrained.reactions()[3].upper_bound, 2.0);
     // negative (log-scale) data is an error
     assert!(m.eflux(&Expression::new([("g1", -1.0)])).run().is_err());
 }
@@ -151,14 +151,14 @@ fn eflux_on_e_coli_core() {
     let constrained = eflux.model().unwrap();
     let sol = eflux.run().unwrap();
     assert!(sol.objective > 0.0 && sol.objective <= fba + 1e-9, "{} vs {fba}", sol.objective);
-    for (j, r) in constrained.reactions.iter().enumerate() {
+    for (j, r) in constrained.reactions().iter().enumerate() {
         assert!(sol[j] >= r.lower_bound - 1e-6 && sol[j] <= r.upper_bound + 1e-6, "{}", r.id);
     }
     let p = m.eflux(&e).pfba(true).run().unwrap();
     assert!(close(p.objective, sol.objective));
     assert!(p.total_flux() <= sol.total_flux() + 1e-6);
     // uniform data with or = max scales nothing: plain FBA
-    let ones: Expression = m.genes.iter().map(|g| (g.id.clone(), 1.0)).collect();
+    let ones: Expression = m.genes().iter().map(|g| (g.id.clone(), 1.0)).collect();
     let flat = m.eflux(&ones).rules(f64::min, f64::max).run().unwrap();
     assert!(close(flat.objective, fba));
 }

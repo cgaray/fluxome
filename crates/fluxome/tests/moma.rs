@@ -37,10 +37,10 @@ fn room_keeps_most_fluxes() {
     let room = mutant.room(&wt).run().unwrap();
     let n = model.num_reactions();
     // the changed fluxes are the integer indicators that are 1
-    let changed: Vec<&str> = (0..n).filter(|&j| room.values[n + j] > 0.5).map(|j| model.reactions[j].id.as_str()).collect();
+    let changed: Vec<&str> = (0..n).filter(|&j| room.values[n + j] > 0.5).map(|j| model.reactions()[j].id.as_str()).collect();
     for j in (0..n).filter(|&j| room.values[n + j] < 0.5) {
         let w = wt.fluxes[j];
-        assert!((room.fluxes[j] - w).abs() <= 0.03 * w.abs() + 0.001 + 1e-6, "{} moved", model.reactions[j].id);
+        assert!((room.fluxes[j] - w).abs() <= 0.03 * w.abs() + 0.001 + 1e-6, "{} moved", model.reactions()[j].id);
     }
     assert!(changed.contains(&"PGI"), "{changed:?}");
     assert!(room.objective > 0.8, "{}", room.objective);

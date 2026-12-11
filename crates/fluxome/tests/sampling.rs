@@ -18,10 +18,10 @@ fn violations(m: &Model, s: &Samples) -> (f64, f64, f64) {
         for row in &rows {
             balance = balance.max(row.iter().map(|&(j, c)| c * v[j]).sum::<f64>().abs());
         }
-        for (r, &x) in m.reactions.iter().zip(v) {
+        for (r, &x) in m.reactions().iter().zip(v) {
             bounds = bounds.max(r.lower_bound - x).max(x - r.upper_bound);
         }
-        for c in &m.constraints {
+        for c in m.constraints() {
             let x: f64 = c.reactions.iter().map(|&(j, a)| a * v[j]).sum();
             constraints = constraints.max(c.lower_bound - x).max(x - c.upper_bound);
         }

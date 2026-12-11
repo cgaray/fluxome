@@ -38,7 +38,7 @@ fn ids<'a>(current: &OsStr, items: impl Iterator<Item = (&'a str, &'a str)>, suf
 }
 
 fn reaction_ids(m: &Model) -> impl Iterator<Item = (&str, &str)> {
-    m.reactions.iter().map(|r| (r.id.as_str(), r.name.as_str()))
+    m.reactions().iter().map(|r| (r.id.as_str(), r.name.as_str()))
 }
 
 /// Reaction ids.
@@ -50,7 +50,7 @@ pub fn reactions() -> ArgValueCompleter {
 pub fn genes_or_reactions() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| {
         model_on_line().map_or_else(Vec::new, |m| {
-            let genes = m.genes.iter().map(|g| (g.id.as_str(), g.name.as_str()));
+            let genes = m.genes().iter().map(|g| (g.id.as_str(), g.name.as_str()));
             ids(current, genes.chain(reaction_ids(&m)), "")
         })
     })
@@ -90,8 +90,8 @@ pub fn objective() -> ArgValueCompleter {
 pub fn any_id() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| {
         model_on_line().map_or_else(Vec::new, |m| {
-            let mets = m.metabolites.iter().map(|x| (x.id.as_str(), x.name.as_str()));
-            let genes = m.genes.iter().map(|g| (g.id.as_str(), g.name.as_str()));
+            let mets = m.metabolites().iter().map(|x| (x.id.as_str(), x.name.as_str()));
+            let genes = m.genes().iter().map(|g| (g.id.as_str(), g.name.as_str()));
             ids(current, reaction_ids(&m).chain(mets).chain(genes), "")
         })
     })

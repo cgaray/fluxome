@@ -36,7 +36,7 @@ fn ecoli_keeps_exchanges_and_growth() {
     assert!(looped["FRD7"] > 900.0);
     let clean = m.remove_loops(&looped).unwrap();
     assert!(clean["FRD7"].abs() < 1e-6, "{}", clean["FRD7"]);
-    for (j, r) in m.reactions.iter().enumerate() {
+    for (j, r) in m.reactions().iter().enumerate() {
         if r.is_boundary() {
             assert!((clean[j] - looped[j]).abs() < 1e-6, "{} changed", r.id);
         }

@@ -94,8 +94,8 @@ fn phase_plane_matches_cobrapy() {
     let mut m = model.clone();
     for (id, v) in [("EX_glc__D_e", -10.0 + h), ("EX_o2_e", -20.0)] {
         let j = m.require_reaction(id).unwrap();
-        m.reactions[j].lower_bound = v;
-        m.reactions[j].upper_bound = v;
+        m.reactions_mut()[j].lower_bound = v;
+        m.reactions_mut()[j].upper_bound = v;
     }
     let z = m.fba().unwrap().objective;
     assert!(close((z - p.objective.unwrap()) / h, p.slopes[0], 1e-4), "{} vs {:?}", (z - p.objective.unwrap()) / h, p.slopes);

@@ -515,7 +515,7 @@ fn read(input: &Input, err: Style) -> Result<Model, Error> {
         eprintln!("{} {} more warnings from reading the model", err.yellow("warning:"), warnings.len() - SHOWN);
     }
     let mut model = with_bounds(model, &input.bounds)?;
-    model = without(model, &input.knockout)?;
+    model = model.without(input.knockout.iter().map(|s| s.trim()).filter(|s| !s.is_empty()))?;
     if let Some(spec) = &input.objective {
         let terms = spec
             .split(',')
@@ -544,36 +544,17 @@ fn with_bounds(mut model: Model, specs: &[String]) -> Result<Model, Error> {
         if !seen.insert(j) {
             return Err(Error::Model(format!("--bounds sets {:?} twice", id.trim())));
         }
-        let r = &mut model.reactions[j];
+        let r = &model.reactions()[j];
         let side = |s: &str, keep: f64| match s.trim() {
             "" => Ok(keep),
             s => s.parse::<f64>().ok().filter(|x| !x.is_nan()).ok_or_else(bad),
         };
         let (lo, hi) = (side(lo, r.lower_bound)?, side(hi, r.upper_bound)?);
-        if lo > hi || lo == f64::INFINITY || hi == f64::NEG_INFINITY {
-            return Err(Error::Model(format!("--bounds {spec:?}: no flux is at least {lo} and at most {hi}")));
-        }
-        (r.lower_bound, r.upper_bound) = (lo, hi);
+        model
+            .set_bounds(j, (lo, hi))
+            .map_err(|_| Error::Model(format!("--bounds {spec:?}: no flux is at least {lo} and at most {hi}")))?;
     }
     Ok(model)
-}
-
-/// `model` with `--knockout` applied: each id is a gene or a reaction.
-fn without(model: Model, ids: &[String]) -> Result<Model, Error> {
-    let (mut genes, mut reactions) = (Vec::new(), Vec::new());
-    for id in ids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        match (model.gene_index(id), model.reaction_index(id)) {
-            (Some(_), Some(_)) => return Err(Error::Model(format!("--knockout {id:?} is both a gene and a reaction"))),
-            (Some(_), None) => genes.push(id),
-            (None, Some(_)) => reactions.push(id),
-            (None, None) => {
-                let suggestion = closest([model.require_gene(id), model.require_reaction(id)]);
-                return Err(Error::NotFound { kind: "gene or reaction", id: id.to_string(), suggestion });
-            }
-        }
-    }
-    let model = if genes.is_empty() { model } else { model.without_genes(genes)? };
-    Ok(if reactions.is_empty() { model } else { model.without_reactions(reactions)? })
 }
 
 /// The first id suggested by lookups that failed.
@@ -587,7 +568,7 @@ fn closest(lookups: impl IntoIterator<Item = Result<usize, Error>>) -> Option<St
 /// `maximize BIOMASS_Ecoli_core_w_GAM`, or the weighted sum.
 fn objective_text(m: &Model) -> String {
     let terms: Vec<String> = m
-        .reactions
+        .reactions()
         .iter()
         .filter(|r| r.objective_coefficient != 0.0)
         .map(|r| if r.objective_coefficient == 1.0 { r.id.clone() } else { format!("{} {}", r.objective_coefficient, r.id) })
@@ -635,17 +616,17 @@ impl Item {
 
     fn id(self, m: &Model) -> &str {
         match self {
-            Item::Reaction(j) => &m.reactions[j].id,
-            Item::Metabolite(i) => &m.metabolites[i].id,
-            Item::Gene(g) => &m.genes[g].id,
+            Item::Reaction(j) => &m.reactions()[j].id,
+            Item::Metabolite(i) => &m.metabolites()[i].id,
+            Item::Gene(g) => &m.genes()[g].id,
         }
     }
 
     fn name(self, m: &Model) -> &str {
         match self {
-            Item::Reaction(j) => &m.reactions[j].name,
-            Item::Metabolite(i) => &m.metabolites[i].name,
-            Item::Gene(g) => &m.genes[g].name,
+            Item::Reaction(j) => &m.reactions()[j].name,
+            Item::Metabolite(i) => &m.metabolites()[i].name,
+            Item::Gene(g) => &m.genes()[g].name,
         }
     }
 
@@ -653,8 +634,8 @@ impl Item {
     fn reactions(self, m: &Model) -> Vec<usize> {
         let uses = |j: usize| match self {
             Item::Reaction(_) => false,
-            Item::Metabolite(i) => m.reactions[j].metabolites.iter().any(|&(k, _)| k == i),
-            Item::Gene(g) => m.reactions[j].gpr.as_ref().is_some_and(|r| r.genes().contains(&g)),
+            Item::Metabolite(i) => m.reactions()[j].metabolites.iter().any(|&(k, _)| k == i),
+            Item::Gene(g) => m.reactions()[j].gpr.as_ref().is_some_and(|r| r.genes().contains(&g)),
         };
         (0..m.num_reactions()).filter(|&j| uses(j)).collect()
     }
@@ -664,7 +645,7 @@ impl Item {
         let mut f = Vec::new();
         match self {
             Item::Reaction(j) => {
-                let r = &m.reactions[j];
+                let r = &m.reactions()[j];
                 f.push(("equation", m.equation(j).unwrap_or_default()));
                 f.push(("bounds", format!("{} to {}", short(r.lower_bound), short(r.upper_bound))));
                 f.push(("genes", m.gene_rule(j)));
@@ -674,7 +655,7 @@ impl Item {
                 }
             }
             Item::Metabolite(i) => {
-                let x = &m.metabolites[i];
+                let x = &m.metabolites()[i];
                 f.push(("compartment", x.compartment.clone()));
                 f.push(("formula", x.formula.clone().unwrap_or_default()));
                 f.push(("charge", x.charge.map_or(String::new(), |c| c.to_string())));
@@ -690,7 +671,7 @@ impl Item {
         let map = o.as_object_mut().expect("an object");
         match self {
             Item::Reaction(j) => {
-                let r = &m.reactions[j];
+                let r = &m.reactions()[j];
                 map.insert("equation".into(), json!(m.equation(j).unwrap_or_default()));
                 // null: unbounded
                 let finite = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
@@ -702,7 +683,7 @@ impl Item {
                 map.insert("objective_coefficient".into(), json!(r.objective_coefficient + 0.0));
             }
             Item::Metabolite(i) => {
-                let x = &m.metabolites[i];
+                let x = &m.metabolites()[i];
                 map.insert("compartment".into(), json!(x.compartment));
                 map.insert("formula".into(), json!(x.formula));
                 map.insert("charge".into(), json!(x.charge));
@@ -710,7 +691,7 @@ impl Item {
             Item::Gene(_) => {}
         }
         if !matches!(self, Item::Reaction(_)) {
-            let ids: Vec<&str> = self.reactions(m).into_iter().map(|j| m.reactions[j].id.as_str()).collect();
+            let ids: Vec<&str> = self.reactions(m).into_iter().map(|j| m.reactions()[j].id.as_str()).collect();
             map.insert("reactions".into(), json!(ids));
         }
         o
@@ -799,7 +780,7 @@ impl<W: Write> Out<W> {
                         writeln!(self.w, "{id}\t{k}\t{v}")?;
                     }
                     for j in x.reactions(m) {
-                        writeln!(self.w, "{id}\treaction\t{}", m.reactions[j].id)?;
+                        writeln!(self.w, "{id}\treaction\t{}", m.reactions()[j].id)?;
                     }
                 }
                 Ok(())
@@ -822,7 +803,7 @@ impl<W: Write> Out<W> {
                     if !reactions.is_empty() {
                         let mut t = Table::new(&[("reaction", Align::Left), ("equation", Align::Left)]);
                         for j in reactions {
-                            t.row(vec![m.reactions[j].id.clone(), s.dim(&m.equation(j).unwrap_or_default())]);
+                            t.row(vec![m.reactions()[j].id.clone(), s.dim(&m.equation(j).unwrap_or_default())]);
                         }
                         write!(self.w, "{}", t.render(s))?;
                     }
@@ -890,10 +871,10 @@ impl<W: Write> Out<W> {
     }
 
     fn info(&mut self, m: &Model) -> std::io::Result<()> {
-        let boundary = m.reactions.iter().filter(|r| r.is_boundary()).count();
+        let boundary = m.reactions().iter().filter(|r| r.is_boundary()).count();
         // open uptakes: boundary reactions that can run backwards (import)
         let medium: Vec<(&str, f64)> = m
-            .reactions
+            .reactions()
             .iter()
             .filter(|r| r.is_boundary() && r.lower_bound < 0.0)
             .map(|r| (r.id.as_str(), -r.lower_bound))
@@ -905,8 +886,8 @@ impl<W: Write> Out<W> {
                     self.w,
                     "{}",
                     json!({"id": m.id, "metabolites": m.num_metabolites(), "reactions": m.num_reactions(),
-                       "boundary_reactions": boundary, "genes": m.num_genes(), "constraints": m.constraints.len(),
-                       "compartments": m.compartments.iter().map(|c| &c.id).collect::<Vec<_>>(),
+                       "boundary_reactions": boundary, "genes": m.num_genes(), "constraints": m.constraints().len(),
+                       "compartments": m.compartments().iter().map(|c| &c.id).collect::<Vec<_>>(),
                        "objective": objective_text(m), "medium": medium})
                 )
             }
@@ -916,7 +897,7 @@ impl<W: Write> Out<W> {
                 writeln!(self.w, "reactions\t{}", m.num_reactions())?;
                 writeln!(self.w, "boundary_reactions\t{boundary}")?;
                 writeln!(self.w, "genes\t{}", m.num_genes())?;
-                writeln!(self.w, "constraints\t{}", m.constraints.len())?;
+                writeln!(self.w, "constraints\t{}", m.constraints().len())?;
                 writeln!(self.w, "objective\t{}", objective_text(m))?;
                 for (id, v) in &medium {
                     writeln!(self.w, "medium\t{id}\t{v}")?;
@@ -936,10 +917,10 @@ impl<W: Write> Out<W> {
                     m.num_reactions(),
                     m.num_metabolites(),
                     m.num_genes(),
-                    m.compartments.len()
+                    m.compartments().len()
                 );
-                if !m.constraints.is_empty() {
-                    size += &format!(" · {} constraints", m.constraints.len());
+                if !m.constraints().is_empty() {
+                    size += &format!(" · {} constraints", m.constraints().len());
                 }
                 writeln!(self.w, "  {size}")?;
                 // 1000 is the COBRA convention for "unlimited"
@@ -1127,7 +1108,7 @@ impl<W: Write> Out<W> {
                     let note = match label(j) {
                         Some(&(_, l, true)) => s.yellow(l),
                         Some(&(_, l, false)) => s.dim(l),
-                        None if m.reactions[j].is_boundary() && v < 0.0 => s.cyan("uptake"),
+                        None if m.reactions()[j].is_boundary() && v < 0.0 => s.cyan("uptake"),
                         None => String::new(),
                     };
                     t.row(vec![id.to_string(), if v.abs() < 5e-5 { s.dim(&num(v)) } else { num(v) }, note]);
@@ -1368,7 +1349,7 @@ impl<W: Write> Out<W> {
                 writeln!(self.w, "reaction\t{}", names.join("\t"))?;
                 for &j in &ids {
                     let cells: Vec<String> = media.iter().map(|x| x[j].to_string()).collect();
-                    writeln!(self.w, "{}\t{}", m.reactions[j].id, cells.join("\t"))?;
+                    writeln!(self.w, "{}\t{}", m.reactions()[j].id, cells.join("\t"))?;
                 }
                 Ok(())
             }
@@ -1394,12 +1375,12 @@ impl<W: Write> Out<W> {
                 header.push(("", Align::Left));
                 let mut t = Table::new(&header);
                 for &j in &ids {
-                    let r = &m.reactions[j];
+                    let r = &m.reactions()[j];
                     let mut row = vec![r.id.clone()];
                     // trace elements import less than num's 4 decimals show
                     let amount = |v: f64| if v < 5e-5 { format!("{v:.1e}") } else { num(v) };
                     row.extend(media.iter().map(|x| if x.contains(j) { amount(x[j]) } else { String::new() }));
-                    let met = &m.metabolites[r.metabolites[0].0];
+                    let met = &m.metabolites()[r.metabolites[0].0];
                     row.push(s.dim(if met.name.is_empty() { &met.id } else { &met.name }));
                     t.row(row);
                 }
@@ -1458,7 +1439,7 @@ impl<W: Write> Out<W> {
                     let status = if x.is_lethal(threshold) { s.red("lethal") } else { String::new() };
                     let affected = if genes {
                         let names: Vec<&str> =
-                            m.reactions_disabled_by(&x.indices).iter().map(|&j| m.reactions[j].id.as_str()).collect();
+                            m.reactions_disabled_by(&x.indices).iter().map(|&j| m.reactions()[j].id.as_str()).collect();
                         let mut text = names.iter().take(4).copied().collect::<Vec<_>>().join(" ");
                         if names.len() > 4 {
                             text += &format!(" +{}", names.len() - 4);
@@ -1819,7 +1800,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 Format::Json => writeln!(
                     out.w,
                     "{}",
-                    json!({"wrote": path, "reactions": m.num_reactions(), "metabolites": m.num_metabolites(), "genes": m.genes.len()})
+                    json!({"wrote": path, "reactions": m.num_reactions(), "metabolites": m.num_metabolites(), "genes": m.genes().len()})
                 )?,
                 Format::Pretty => writeln!(out.w, "wrote {}", path.display())?,
                 Format::Tsv => {}
@@ -1841,7 +1822,7 @@ fn subnetwork(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = path {
         let mut sub = m.clone();
-        let drop: Vec<&str> = m.reactions.iter().map(|r| r.id.as_str()).filter(|id| !kept.iter().any(|k| k == id)).collect();
+        let drop: Vec<&str> = m.reactions().iter().map(|r| r.id.as_str()).filter(|id| !kept.iter().any(|k| k == id)).collect();
         sub.remove_reactions(drop)?;
         fluxome::io::write(&sub, path)?;
     }

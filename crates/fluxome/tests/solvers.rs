@@ -26,12 +26,12 @@ fn others() -> impl Iterator<Item = Solver> {
 fn assert_optimal_duals(model: &Model, sol: &fluxome::Solution, solver: Solver) {
     let tol = 1e-6;
     let mut ay = vec![0.0; model.num_reactions()];
-    for (j, r) in model.reactions.iter().enumerate() {
+    for (j, r) in model.reactions().iter().enumerate() {
         for &(i, a) in &r.metabolites {
             ay[j] += a * sol.shadow_price(i).unwrap();
         }
     }
-    for c in &model.constraints {
+    for c in model.constraints() {
         let y = sol.dual(c.id.as_str()).unwrap();
         let activity: f64 = c.reactions.iter().map(|&(j, a)| a * sol[j]).sum();
         let (at_lower, at_upper) = ((activity - c.lower_bound).abs() < tol, (activity - c.upper_bound).abs() < tol);
@@ -40,7 +40,7 @@ fn assert_optimal_duals(model: &Model, sol: &fluxome::Solution, solver: Solver) 
             ay[j] += a * y;
         }
     }
-    for (j, r) in model.reactions.iter().enumerate() {
+    for (j, r) in model.reactions().iter().enumerate() {
         let d = sol.reduced_cost(j).unwrap();
         let expected = r.objective_coefficient - ay[j];
         assert!((d - expected).abs() < tol, "{solver}: reduced cost of {} is {d}, c - Aᵀy is {expected}", r.id);
