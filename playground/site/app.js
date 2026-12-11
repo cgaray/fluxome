@@ -70,6 +70,7 @@ async function open(name, bytes) {
   setStatus(`Reading ${name}…`);
   const copy = bytes.slice(0);
   const { result } = await ask({ type: 'load', name, bytes }, [bytes]);
+  if (result.stopped) return setStatus('Stopped');
   if (!result.ok) return setStatus(`Couldn't read ${name}: ${result.error}`, true);
   lastFile = { name, bytes: copy };
   model = result;
@@ -79,7 +80,16 @@ async function open(name, bytes) {
   $('model-name').title = model.name || model.id || name;
   $('model-stats').textContent = `${model.reactions.length} reactions · ${model.metabolites} metabolites · ${model.genes.length} genes`;
   $('reaction-ids').innerHTML = model.reactions.map((r) => `<option value="${esc(r.id)}">`).join('');
-  $('objective').value = model.reactions.find((r) => r.objective !== 0)?.id ?? '';
+  // The model's own objective is shown, and sent only once it's changed:
+  // one reaction maximized fits the box; anything else is its placeholder.
+  const terms = model.reactions.filter((r) => r.objective !== 0);
+  const single = terms.length === 1 && terms[0].objective === 1 && model.maximize;
+  model.objectiveText = terms.length
+    ? `${model.maximize ? 'maximum' : 'minimum'} of ${terms.map((r) => (r.objective === 1 ? r.id : `${fmt(r.objective)} ${r.id}`)).join(' + ')}`
+    : null;
+  model.defaultObjective = single ? terms[0].id : '';
+  $('objective').value = model.defaultObjective;
+  $('objective').placeholder = single ? '' : model.objectiveText ? `the model's ${model.objectiveText}` : 'no objective: enter a reaction';
   $('knockouts').value = '';
   const envelopeTarget = OPTIONS.envelope[0];
   envelopeTarget.value = model.reactions.find((r) => r.id === 'EX_ac_e')?.id ?? model.reactions[model.exchanges[0]]?.id ?? '';
@@ -141,6 +151,7 @@ function edits() {
   for (const input of $('medium').querySelectorAll('input.changed')) {
     const lower = parseBound(input.value);
     if (Number.isNaN(lower)) throw new Error(`${input.dataset.id}: "${input.value}" isn't a number`);
+    if (lower >= 1e300) throw new Error(`${input.dataset.id}: the lowest flux can't be +inf`);
     const r = model.reactions[model.index.get(input.dataset.id)];
     bounds[r.id] = [lower, Math.max(lower, r.upper)];
   }
@@ -151,8 +162,10 @@ function edits() {
     else if (model.index.has(id)) reactions.push(id);
     else throw new Error(`Knock out: no gene or reaction "${id}"`);
   }
-  const objective = $('objective').value.trim();
+  let objective = $('objective').value.trim();
   if (objective && !model.index.has(objective)) throw new Error(`Maximize: no reaction "${objective}"`);
+  if (objective === model.defaultObjective) objective = '';
+  if (!objective && !model.objectiveText && action !== 'check') throw new Error('This model has no objective: enter a reaction to maximize');
   return { bounds, genes, reactions, objective };
 }
 
@@ -189,10 +202,14 @@ async function run() {
   try {
     request = { action, edits: edits() };
     for (const o of OPTIONS[action]) {
-      request[o.key] = o.choices || o.list ? o.value : Number(o.value);
-      if (!o.choices && !o.list && Number.isNaN(request[o.key])) throw new Error(`${o.label}: "${o.value}" isn't a number`);
+      request[o.key] = o.choices || o.list ? o.value : Number(o.value.trim() || NaN);
+      if (!o.choices && !o.list && !Number.isFinite(request[o.key])) throw new Error(`${o.label}: "${o.value}" isn't a number`);
+    }
+    if (action === 'envelope' && !request.edits.objective && model.objectiveText && !model.defaultObjective) {
+      throw new Error('The envelope needs one reaction to maximize: enter it above');
     }
   } catch (err) {
+    clearResults(); // what's shown would no longer match the inputs
     return setStatus(err.message, true);
   }
   busy = true;
@@ -235,7 +252,7 @@ const reactionColumns = [
 
 const RENDER = {
   fba(r) {
-    headline([[fmt(r.objective), `maximum of ${objectiveId()}`]]);
+    headline([[fmt(r.objective), goal()]]);
     fluxTable(r.fluxes);
   },
   pfba(r) {
@@ -274,8 +291,13 @@ const RENDER = {
   },
 };
 
+/** What is optimized, for labels: "maximum of r1", "minimum of 2 r1 + r2". */
+function goal() {
+  const typed = $('objective').value.trim();
+  return typed && typed !== model.defaultObjective ? `maximum of ${typed}` : model.objectiveText ?? `maximum of ${typed}`;
+}
 function objectiveId() {
-  return $('objective').value.trim() || 'the objective';
+  return goal().replace(/^(maximum|minimum) of /, '');
 }
 
 function fluxTable(fluxes) {
@@ -360,7 +382,11 @@ $('nonzero').onchange = renderTable;
 $('csv').onclick = () => {
   const { columns } = shown;
   const quote = (s) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-  const value = (c, r) => (Array.isArray(r[c.key]) ? r[c.key].join(' ') : r[c.key] ?? '');
+  // text starting like a formula is quoted, so a spreadsheet won't run it
+  const value = (c, r) => {
+    const v = Array.isArray(r[c.key]) ? r[c.key].join(' ') : r[c.key] ?? '';
+    return typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+  };
   const lines = [columns.filter((c) => c.label).map((c) => quote(c.label)).join(','), ...visibleRows().map((r) => columns.filter((c) => c.label).map((c) => quote(String(value(c, r)))).join(','))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
@@ -389,7 +415,8 @@ function parseBound(s) {
   const t = s.trim().toLowerCase().replace('−', '-');
   if (/^[+]?(inf|∞)/.test(t)) return 1e300;
   if (/^-(inf|∞)/.test(t)) return -1e300;
-  return t === '' ? NaN : Number(t);
+  // beyond ±1e300 is infinite, as in the module
+  return t === '' ? NaN : Math.max(-1e300, Math.min(1e300, Number(t)));
 }
 function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
