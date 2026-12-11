@@ -110,6 +110,33 @@ def test_handles_write_through(model):
     assert pfk.bounds == (0.0, 0.0)
 
 
+def test_annotation_and_notes(model, tmp_path):
+    # as cobrapy shows them: annotation values are lists, but for one SBO term
+    pgk = model.reactions["PGK"]
+    assert pgk.annotation["ec-code"] == ["2.7.2.3"] and pgk.annotation["sbo"] == "SBO:0000176"
+    assert pgk.notes == {"original_bigg_ids": ["PGK"]}
+    assert model.metabolites["atp_c"].notes["original_bigg_ids"] == ["atp_c"]
+    assert model.genes["b2926"].annotation
+    # the dicts are copies; assigning one changes the model
+    pgk.notes["x"] = "lost"
+    assert "x" not in pgk.notes
+    pgk.notes = {"source": "manual", "ids": ["a", "b"]}
+    pgk.annotation = {"kegg.reaction": "R01512", "rhea": ["1", "2"]}
+    model.genes["b2926"].notes = {"essential": "yes"}
+    path = tmp_path / "m.json"
+    model.write(path)
+    back = fluxome.read(path)
+    assert back.reactions["PGK"].notes == {"source": "manual", "ids": ["a", "b"]}
+    assert back.reactions["PGK"].annotation == {"kegg.reaction": ["R01512"], "rhea": ["1", "2"]}
+    assert back.genes["b2926"].notes == {"essential": "yes"}
+    with pytest.raises(TypeError):
+        pgk.notes = {"n": 1}
+    # undone by a context, like other changes
+    with model:
+        pgk.notes = {}
+    assert pgk.notes["source"] == "manual"
+
+
 def test_metabolites_and_genes(model):
     atp = model.metabolites["atp_c"]
     assert (atp.compartment, atp.formula, atp.charge) == ("c", "C10H12N5O13P3", -4)

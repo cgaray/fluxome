@@ -2,12 +2,13 @@
 //! `Reaction`, `Metabolite` and `Gene` handles, which read and write the
 //! model they came from.
 
+use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Mutex, TryLockError};
 
-use fluxome::{Error, FluxProblem, Model, Solution, Solver};
+use fluxome::{Annotation, Error, FluxProblem, Model, Note, Notes, Solution, Solver};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
@@ -107,6 +108,62 @@ fn finite(id: &str, c: f64) -> PyResult<()> {
         return Err(PyValueError::new_err(format!("reaction {id:?} can't have objective coefficient {c}")));
     }
     Ok(())
+}
+
+/// An annotation or note value as cobrapy has it: a str, or a list of str.
+#[derive(FromPyObject, IntoPyObject)]
+enum Text {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// An annotation as cobrapy shows it: lists, except a single SBO term.
+fn annotation_out(a: &Annotation) -> BTreeMap<String, Text> {
+    a.iter()
+        .map(|(k, v)| {
+            let t = match v.as_slice() {
+                [one] if k == "sbo" => Text::One(one.clone()),
+                _ => Text::Many(v.clone()),
+            };
+            (k.clone(), t)
+        })
+        .collect()
+}
+
+fn annotation_in(a: BTreeMap<String, Text>) -> Annotation {
+    a.into_iter()
+        .map(|(k, t)| {
+            let v = match t {
+                Text::One(s) => vec![s],
+                Text::Many(v) => v,
+            };
+            (k, v)
+        })
+        .collect()
+}
+
+fn notes_out(n: &Notes) -> BTreeMap<String, Text> {
+    n.iter()
+        .map(|(k, v)| {
+            let t = match v {
+                Note::Text(s) => Text::One(s.clone()),
+                Note::List(v) => Text::Many(v.clone()),
+            };
+            (k.clone(), t)
+        })
+        .collect()
+}
+
+fn notes_in(n: BTreeMap<String, Text>) -> Notes {
+    n.into_iter()
+        .map(|(k, t)| {
+            let v = match t {
+                Text::One(s) => Note::Text(s),
+                Text::Many(v) => Note::List(v),
+            };
+            (k, v)
+        })
+        .collect()
 }
 
 /// Ids from a str, a handle, or an iterable of them.
@@ -1218,6 +1275,37 @@ impl PyReaction {
         })
     }
 
+    /// Cross-references by namespace, e.g. `{"ec-code": ["2.7.2.3"],
+    /// "sbo": "SBO:0000176"}`, as in cobrapy; a copy: assign a dict (values a
+    /// str or a list) to change them.
+    #[getter]
+    fn annotation(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
+        self.read(py, |m, j| annotation_out(&m.reactions[j].annotation))
+    }
+
+    #[setter]
+    fn set_annotation(&self, py: Python<'_>, annotation: BTreeMap<String, Text>) -> PyResult<()> {
+        self.write(py, |m, j| {
+            m.reactions[j].annotation = annotation_in(annotation);
+            Ok(())
+        })
+    }
+
+    /// Free-form notes, e.g. `{"original_bigg_ids": ["PGK"]}`; a copy:
+    /// assign a dict to change them.
+    #[getter]
+    fn notes(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
+        self.read(py, |m, j| notes_out(&m.reactions[j].notes))
+    }
+
+    #[setter]
+    fn set_notes(&self, py: Python<'_>, notes: BTreeMap<String, Text>) -> PyResult<()> {
+        self.write(py, |m, j| {
+            m.reactions[j].notes = notes_in(notes);
+            Ok(())
+        })
+    }
+
     #[getter]
     fn lower_bound(&self, py: Python<'_>) -> PyResult<f64> {
         self.read(py, |m, j| m.reactions[j].lower_bound)
@@ -1410,6 +1498,29 @@ impl PyMetabolite {
         self.write(py, |x| x.name = name)
     }
 
+    /// Cross-references by namespace, e.g. `{"chebi": ["CHEBI:30616"]}`, as
+    /// in cobrapy; a copy: assign a dict to change them.
+    #[getter]
+    fn annotation(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
+        self.read(py, |m, i| annotation_out(&m.metabolites[i].annotation))
+    }
+
+    #[setter]
+    fn set_annotation(&self, py: Python<'_>, annotation: BTreeMap<String, Text>) -> PyResult<()> {
+        self.write(py, |x| x.annotation = annotation_in(annotation))
+    }
+
+    /// Free-form notes; a copy: assign a dict to change them.
+    #[getter]
+    fn notes(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
+        self.read(py, |m, i| notes_out(&m.metabolites[i].notes))
+    }
+
+    #[setter]
+    fn set_notes(&self, py: Python<'_>, notes: BTreeMap<String, Text>) -> PyResult<()> {
+        self.write(py, |x| x.notes = notes_in(notes))
+    }
+
     #[getter]
     fn compartment(&self, py: Python<'_>) -> PyResult<String> {
         self.read(py, |m, i| m.metabolites[i].compartment.clone())
@@ -1486,6 +1597,13 @@ impl PyGene {
         let g = locate(m.inner.gene_ids(), &self.id, self.index, "gene")?;
         Ok(f(&m.inner, g))
     }
+
+    fn write(&self, py: Python<'_>, f: impl FnOnce(&mut fluxome::Gene)) -> PyResult<()> {
+        let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
+        let g = locate(m.inner.gene_ids(), &self.id, self.index, "gene")?;
+        f(&mut m.inner.genes[g]);
+        Ok(())
+    }
 }
 
 #[pymethods]
@@ -1502,10 +1620,30 @@ impl PyGene {
 
     #[setter]
     fn set_name(&self, py: Python<'_>, name: String) -> PyResult<()> {
-        let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
-        let g = locate(m.inner.gene_ids(), &self.id, self.index, "gene")?;
-        m.inner.genes[g].name = name;
-        Ok(())
+        self.write(py, |g| g.name = name)
+    }
+
+    /// Cross-references by namespace, e.g. `{"uniprot": ["P0A799"]}`, as in
+    /// cobrapy; a copy: assign a dict to change them.
+    #[getter]
+    fn annotation(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
+        self.read(py, |m, g| annotation_out(&m.genes[g].annotation))
+    }
+
+    #[setter]
+    fn set_annotation(&self, py: Python<'_>, annotation: BTreeMap<String, Text>) -> PyResult<()> {
+        self.write(py, |g| g.annotation = annotation_in(annotation))
+    }
+
+    /// Free-form notes; a copy: assign a dict to change them.
+    #[getter]
+    fn notes(&self, py: Python<'_>) -> PyResult<BTreeMap<String, Text>> {
+        self.read(py, |m, g| notes_out(&m.genes[g].notes))
+    }
+
+    #[setter]
+    fn set_notes(&self, py: Python<'_>, notes: BTreeMap<String, Text>) -> PyResult<()> {
+        self.write(py, |g| g.notes = notes_in(notes))
     }
 
     /// The reactions whose rule names this gene.
