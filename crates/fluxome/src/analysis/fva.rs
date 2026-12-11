@@ -85,9 +85,9 @@ impl Fva<'_> {
         };
         let witnesses = Witnesses::new(&p);
         if self.fraction > 0.0 {
-            keep_optimum(&mut p, optimum, self.fraction)?;
+            let mut kept = keep_optimum(&mut p, optimum, self.fraction)?;
             // re-solve once so the threads' copies start from a basis of this shape
-            witnesses.note(&p.solve()?.fluxes);
+            witnesses.note(&kept.solve(&mut p)?.fluxes);
         } else if let Some(sol) = &first {
             witnesses.note(&sol.fluxes);
         }
@@ -216,7 +216,9 @@ fn loopless_extremes(
             let reach: Vec<(f64, f64)> = range.iter().map(|&(lo, hi)| (lo.max(-cap), hi.min(cap))).collect();
             let (mut milp, indicators) = loopless_problem(model, &cyclic, &reach, solver)?;
             if fraction > 0.0 && optimum.is_finite() {
-                keep_optimum(&mut milp, optimum, fraction)?;
+                // the loop law can cost a little objective: keep the
+                // rounding tolerance here
+                keep_optimum(&mut milp, optimum, fraction)?.relax(&mut milp);
             }
             let capped: Vec<bool> = range.iter().map(|&(lo, hi)| lo < -cap || hi > cap).collect();
             let solved = par_map(&milp, &todo, |milp, &k| -> Result<(f64, bool), Error> {

@@ -30,7 +30,7 @@ pub mod summary;
 
 use rayon::prelude::*;
 
-use crate::{Error, FluxProblem, Model, Solver};
+use crate::{Error, FluxProblem, Model, Row, Solution, Solver};
 
 /// Runs `f` over `items` in parallel, each thread on its own copy of
 /// `problem` so that consecutive solves on a thread warm-start each other.
@@ -105,15 +105,78 @@ pub(crate) fn problem_for(model: &Model, solver: Option<Solver>) -> Result<FluxP
 
 /// Adds the row that keeps the problem's objective within `fraction` of its
 /// optimum `z`: `>= z - (1 - fraction) |z|` when maximizing, `<= z + (1 -
-/// fraction) |z|` when minimizing, relaxed by a small tolerance so that
-/// `fraction = 1` stays feasible despite rounding. Returns the row's bounds.
-pub(crate) fn keep_optimum(p: &mut FluxProblem, z: f64, fraction: f64) -> Result<(f64, f64), Error> {
+/// fraction) |z|` when minimizing. At `fraction = 1` that is `z` itself,
+/// with no slack: a slack, however small, is objective that a secondary
+/// objective can trade, and pFBA spends 1e-9 of it on a whole extra route
+/// carrying ~1e-7 (#51). Solve through [`Kept::solve`], which loosens the
+/// row by a rounding tolerance only if the exact bound comes back infeasible.
+pub(crate) fn keep_optimum(p: &mut FluxProblem, z: f64, fraction: f64) -> Result<Kept, Error> {
     if !(0.0..=1.0).contains(&fraction) {
         return Err(Error::Model(format!("fraction of the optimum {fraction} is not in [0, 1]")));
     }
-    let slack = (1.0 - fraction) * z.abs() + 1e-9 * z.abs().max(1.0);
+    let slack = (1.0 - fraction) * z.abs();
     let objective = p.objective();
     let bounds = if p.maximizing() { (z - slack, f64::INFINITY) } else { (f64::NEG_INFINITY, z + slack) };
-    p.add_row(&objective, bounds);
-    Ok(bounds)
+    let row = p.add_row(&objective, bounds);
+    Ok(Kept { row, z, bounds })
+}
+
+/// The row [`keep_optimum`] added.
+pub(crate) struct Kept {
+    row: Row,
+    z: f64,
+    /// The row's bounds, after any loosening.
+    pub(crate) bounds: (f64, f64),
+}
+
+impl Kept {
+    /// Loosens the row by `1e-9 |z|` (at least 1e-9), for rounding.
+    pub(crate) fn relax(&mut self, p: &mut FluxProblem) {
+        let tolerance = 1e-9 * self.z.abs().max(1.0);
+        self.bounds = (self.bounds.0 - tolerance, self.bounds.1 + tolerance);
+        p.set_row_bounds(self.row, self.bounds);
+    }
+
+    /// Solves `p`; if that is infeasible, which a bound at the optimum the
+    /// solver just returned can be only by rounding, loosens the row and
+    /// solves again. Feasibility doesn't depend on the objective, so later
+    /// solves of `p` with other objectives need no fallback.
+    pub(crate) fn solve(&mut self, p: &mut FluxProblem) -> Result<Solution, Error> {
+        match p.solve() {
+            Err(e) if e.is_infeasible() => {
+                self.relax(p);
+                p.solve()
+            }
+            r => r,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_optimum_is_exact_and_falls_back() {
+        let mut m = Model::new("t");
+        m.reaction("in", "-> a").unwrap().upper(3.0);
+        m.reaction("out", "a ->").unwrap();
+        m.maximize("out").unwrap();
+        let mut p = FluxProblem::new(&m);
+        let z = p.optimize().unwrap();
+        assert_eq!(keep_optimum(&mut p, z, 1.0).unwrap().bounds, (3.0, f64::INFINITY));
+        assert_eq!(keep_optimum(&mut p, z, 0.5).unwrap().bounds, (1.5, f64::INFINITY));
+
+        // loosening, by 1e-9 |z|
+        let mut kept = keep_optimum(&mut p, z, 1.0).unwrap();
+        kept.relax(&mut p);
+        assert_eq!(kept.bounds, (3.0 - 3e-9, f64::INFINITY));
+
+        // a bound beyond the solver's tolerance and the loosening: still
+        // infeasible after the fallback
+        let mut p = FluxProblem::new(&m);
+        let mut kept = keep_optimum(&mut p, 3.1, 1.0).unwrap();
+        assert!(kept.solve(&mut p).unwrap_err().is_infeasible());
+        assert!(kept.bounds.0 < 3.1);
+    }
 }

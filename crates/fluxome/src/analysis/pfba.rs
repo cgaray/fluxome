@@ -53,13 +53,13 @@ impl Pfba<'_> {
 /// `z`. Adds columns and rows to `p`.
 pub fn pfba_on(p: &mut FluxProblem, z: f64, fraction: f64) -> Result<Solution, Error> {
     let objective = p.objective();
-    keep_optimum(p, z, fraction)?;
+    let mut kept = keep_optimum(p, z, fraction)?;
     let mut total = Vec::with_capacity(p.num_reactions());
     for j in 0..p.num_reactions() {
         abs_terms(p, j, 1.0, &mut total);
     }
     p.set_column_objective(&total, false);
-    let mut sol = p.solve()?;
+    let mut sol = kept.solve(p)?;
     sol.objective = objective.iter().map(|&(j, c)| c * sol.values[j]).sum();
     Ok(sol)
 }

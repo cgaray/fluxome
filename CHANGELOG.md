@@ -4,6 +4,16 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
+## Unreleased
+
+### Fixed
+
+- pFBA at `fraction = 1` (the default) keeps the objective at its optimum,
+  not 1e-9 below it. pFBA spent that slack on extra routes carrying ~1e-7,
+  which changed which reactions are active (#51). FVA, GIMME, geometric FBA
+  and sampling at `fraction = 1` are exact too; loopless FVA keeps the
+  tolerance.
+
 ## 0.2.1 - 2026-12-11
 
 ### Fixed

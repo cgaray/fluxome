@@ -94,14 +94,14 @@ impl Gimme<'_> {
         };
         let mut p = problem_for(model, self.solver)?;
         let z = p.optimize()?;
-        keep_optimum(&mut p, z, self.fraction)?;
+        let mut kept = keep_optimum(&mut p, z, self.fraction)?;
         let mut terms = Vec::new();
         let below: Vec<usize> = (0..values.len()).filter(|&j| values[j].is_some_and(|x| x < t)).collect();
         for &j in &below {
             abs_terms(&mut p, j, t - values[j].unwrap(), &mut terms);
         }
         p.set_column_objective(&terms, false);
-        let mut solution = p.solve()?;
+        let mut solution = kept.solve(&mut p)?;
         let inconsistency = solution.objective.max(0.0);
         solution.objective = model_objective(model, &solution.fluxes);
         let used_below = below
