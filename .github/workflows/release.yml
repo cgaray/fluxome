@@ -227,6 +227,7 @@ jobs:
 
             def install
               bin.install "fluxome"
+              generate_completions_from_executable(bin/"fluxome", shell_parameter_format: :clap)
             end
 
             test do

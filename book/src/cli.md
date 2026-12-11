@@ -9,6 +9,8 @@ fluxome <COMMAND> <MODEL> [ARGS] [OPTIONS]
 | Command | Does |
 |---|---|
 | `fluxome info MODEL` | size, objective and medium |
+| `fluxome find MODEL TEXT` | reactions, metabolites and genes whose id or name contains `TEXT` |
+| `fluxome show MODEL ID...` | a reaction's equation, bounds and gene rule; the reactions a metabolite or gene takes part in |
 | `fluxome fba MODEL` | [flux balance analysis](guide/fba.md); the reactions that carry flux, largest first (`--all` for every one, `--summary` for uptakes and secretions, `--loopless` to remove cycles) |
 | `fluxome pfba MODEL` | [parsimonious FBA](guide/pfba-fva.md#parsimonious-fba) (`--fraction`, `--all`) |
 | `fluxome fva MODEL [REACTION...]` | [flux ranges](guide/pfba-fva.md#flux-variability-analysis) of the given reactions, or all (`--fraction`, `--loopless`) |
@@ -50,6 +52,54 @@ $ fluxome fva e_coli_core.xml --bounds EX_glc__D_e=-5:,EX_o2_e=-2:
 ```
 
 Lists of ids can be separated by spaces or commas: `fluxome fva model.xml PGI PFK` and `fluxome fva model.xml PGI,PFK` are the same.
+
+## Finding ids
+
+Every analysis names reactions and genes by id, and models name them differently. `find` searches ids and names, ignoring case:
+
+```text
+$ fluxome find e_coli_core.xml acetate
+               id        name
+  reaction     ACKr      Acetate kinase                                    ac_c + atp_c <=> actp_c + adp_c
+  reaction     ACt2r     Acetate reversible transport via proton symport   ac_e + h_e <=> ac_c + h_c
+  reaction     EX_ac_e   Acetate exchange                                  ac_e ->
+  metabolite   oaa_c     Oxaloacetate
+  metabolite   ac_c      Acetate
+  metabolite   ac_e      Acetate
+```
+
+`show` gives the details of one or more ids:
+
+```text
+$ fluxome show e_coli_core.xml ACKr
+ACKr  reaction · Acetate kinase
+  equation  ac_c + atp_c <=> actp_c + adp_c
+  bounds    -1000 to 1000
+  genes     b3115 or b2296 or b1849
+```
+
+For a metabolite or a gene, `show` lists the reactions it takes part in: `fluxome show e_coli_core.xml atp_c` lists every reaction that makes or uses ATP.
+
+### Tab completion
+
+With completion set up, Tab completes commands, options and model files, and also the ids of the model already on the command line:
+
+```console
+$ fluxome fba e_coli_core.xml --knockout b17<Tab>
+b1723  -- pfkB
+b1761  -- gdhA
+b1773  -- ydjI
+b1779  -- gapA
+$ fluxome fba e_coli_core.xml --bounds EX_o<Tab>      # completes to EX_o2_e=
+```
+
+Homebrew sets it up for bash, zsh and fish. Otherwise, add one line to your shell's startup file:
+
+```sh
+echo 'source <(COMPLETE=bash fluxome)' >> ~/.bashrc
+echo 'source <(COMPLETE=zsh fluxome)' >> ~/.zshrc
+echo 'COMPLETE=fish fluxome | source' >> ~/.config/fish/completions/fluxome.fish
+```
 
 ## Three kinds of output
 
@@ -101,20 +151,38 @@ $ fluxome delete e_coli_core.xml b1779 --json
 {"wild_type":0.8739215069684302,"deletions":[{"ids":["b1779"],"objective":0.0,"relative":0.0,"lethal":true}]}
 
 $ fluxome fva e_coli_core.xml EX_glc__D_e --json
-{"optimum":0.8739215069684302,"fraction":1.0,"ranges":{"EX_glc__D_e":[-10.0,-9.999999989090668]}}
+{"objective":0.8739215069684302,"fraction":1.0,"ranges":{"EX_glc__D_e":[-10.0,-9.999999989090668]}}
 ```
 
 `fba` and `pfba` write `{"objective": …, "fluxes": {id: value, …}}`, and `pfba` adds `total_flux`. An infeasible deletion has `"objective": null`.
 
+`find` writes `{"matches": [{"kind", "id", "name", "equation"}, …]}` (`equation` for reactions only) and `show` writes `{"items": […]}`, one object per id with every field shown in a terminal. An infinite bound is `null`.
+
 ## Errors
 
-Errors go to stderr with a `help:` line where fluxome can suggest something, and the exit status is 1:
+Errors go to stderr with a `help:` line where fluxome can suggest something:
 
 ```text
-$ fluxome fva e_coli_core.xml pgk
-error: no reaction "pgk"
+$ fluxome fva e_coli_core.xml pkg
+error: no reaction "pkg"
   help: did you mean "PGK"?
 ```
+
+With `--json`, an error is also written to stdout as JSON, so a program reading stdout always gets JSON:
+
+```text
+$ fluxome fba e_coli_core.xml --objective ACK --json
+{"error":{"kind":"not_found","message":"no reaction \"ACK\" (did you mean \"ACKr\"?)","id":"ACK","suggestion":"ACKr"}}
+```
+
+`kind` is `not_found` (with `id` and `suggestion`, which may be `null`), `infeasible`, `unbounded`, `usage` or `error`. The exit status tells the cases apart:
+
+| Status | Means |
+|---|---|
+| 0 | success |
+| 1 | an error: a missing file, an unknown id, a bad value |
+| 2 | a usage error: an unknown option or a missing argument |
+| 3 | no optimum: the problem is infeasible (no flux distribution satisfies the bounds, e.g. after a lethal knockout) or unbounded |
 
 Warnings from reading the model also go to stderr, at most five of them followed by a count, so they never mix with the results.
 
