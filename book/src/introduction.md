@@ -2,7 +2,7 @@
 
 # fluxome
 
-<p class="tagline">Constraint-based metabolic modeling in Rust: read genome-scale models, predict fluxes, test gene deletions. Built on the pure-Rust <a href="https://github.com/cgaray/feasible">feasible</a> solver, so there is no C, no Python and no external solver to install, and it is <a href="performance.html">10–200× faster than cobrapy</a> on the analyses that solve many LPs. Use it from Rust, the command line, or Python.</p>
+<p class="tagline">Constraint-based metabolic modeling in Rust: read genome-scale models, predict fluxes, test gene deletions. Built on the pure-Rust <a href="https://github.com/cgaray/feasible">feasible</a> solver, so there is no C, no Python and no external solver to install, and it is <a href="performance.html">10–200× faster than cobrapy</a> on the analyses that solve many LPs. Use it from Rust, the command line, or Python, or <a href="../">try it in your browser</a>.</p>
 
 <div class="pills"><span>FBA</span><span>pFBA</span><span>FVA</span><span>deletions</span><span>MOMA</span><span>ROOM</span><span>sampling</span><span>E-Flux</span><span>GIMME</span><span>iMAT</span><span>gap-filling</span><span>dFBA</span><span>quality checks</span><span>SBML</span><span>COBRA JSON</span><span>MATLAB</span><span>Python</span></div>
 

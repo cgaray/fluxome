@@ -6,3 +6,4 @@ __pycache__/
 .pytest_cache/
 /crates/fluxome-py/python/fluxome/*.so
 /crates/fluxome-py/python/fluxome/*.pyd
+playground/wasm/target/

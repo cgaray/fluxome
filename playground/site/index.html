@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>fluxome playground: metabolic modeling in your browser</title>
+  <meta name="description" content="Run flux balance analysis, FVA, gene deletions and more on SBML, COBRA JSON and MATLAB models, in your browser with fluxome compiled to WebAssembly." />
+  <link rel="stylesheet" href="style.css" />
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');</script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">fluxome</a>
+    <span id="version" class="pill">loading…</span>
+    <nav>
+      <a href="book/">Book</a>
+      <a href="https://docs.rs/fluxome">API</a>
+      <a href="https://pypi.org/project/fluxome/">PyPI</a>
+      <a href="https://github.com/cgaray/fluxome">GitHub</a>
+      <button id="theme" class="icon" title="Light or dark" aria-label="Switch between light and dark">◐</button>
+    </nav>
+  </header>
+
+  <main>
+    <aside id="model-pane">
+      <section>
+        <div class="row">
+          <h2 id="model-name">No model</h2>
+          <label class="btn small" for="file">Open…</label>
+          <input id="file" type="file" accept=".xml,.sbml,.json,.mat,.gz" hidden />
+        </div>
+        <p id="model-stats" class="muted">Drop an SBML, COBRA JSON or MATLAB file anywhere, or <button id="preset" class="link">use e_coli_core</button>.</p>
+      </section>
+
+      <section id="setup" hidden>
+        <label class="field">Maximize
+          <input id="objective" list="reaction-ids" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">Knock out
+          <input id="knockouts" placeholder="genes or reactions, e.g. b1779 PFK" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="field">
+          <div class="row"><span>Medium</span><button id="reset-medium" class="link small">reset</button></div>
+          <p class="muted small">Lowest exchange flux; negative is uptake.</p>
+          <div id="medium"></div>
+        </div>
+        <datalist id="reaction-ids"></datalist>
+      </section>
+    </aside>
+
+    <section id="results-pane">
+      <nav id="tabs" role="tablist">
+        <button data-action="fba" class="active">FBA</button>
+        <button data-action="pfba">pFBA</button>
+        <button data-action="fva">FVA</button>
+        <button data-action="deletions">Deletions</button>
+        <button data-action="envelope">Envelope</button>
+        <button data-action="check">Quality</button>
+      </nav>
+      <div id="options" class="row"></div>
+      <div class="row">
+        <button id="run" class="btn primary" disabled>Run <kbd>⌘↵</kbd></button>
+        <button id="stop" class="btn small" hidden>Stop</button>
+        <span id="status" class="muted"></span>
+      </div>
+      <div id="headline"></div>
+      <div id="table-tools" class="row" hidden>
+        <input id="filter" placeholder="Filter" autocomplete="off" spellcheck="false" />
+        <label class="check"><input id="nonzero" type="checkbox" checked /> hide zeros</label>
+        <span id="count" class="muted small"></span>
+        <button id="csv" class="link small">CSV</button>
+      </div>
+      <div id="table-wrap"><table id="table"></table></div>
+    </section>
+  </main>
+  <div id="drop" hidden>Drop the model to open it</div>
+  <script src="app.js"></script>
+</body>
+</html>

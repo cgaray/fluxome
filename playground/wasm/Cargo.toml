@@ -1,0 +1,25 @@
+[package]
+name = "fluxome-wasm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "WebAssembly module for the fluxome browser playground"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fluxome = { path = "../../crates/fluxome" }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# built on its own for wasm32-unknown-unknown, not with the workspace
+[workspace]

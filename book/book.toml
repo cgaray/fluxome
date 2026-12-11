@@ -9,7 +9,10 @@ src = "src"
 default-theme = "light"
 preferred-dark-theme = "navy"
 additional-css = ["theme/fluxome.css"]
-git-repository-icon = "fa-github"
+git-repository-url = "https://github.com/cgaray/fluxome"
+git-repository-icon = "fab-github"
+# published under the playground, at https://cgaray.github.io/fluxome/book/
+site-url = "/fluxome/book/"
 no-section-label = false
 smart-punctuation = true
 mathjax-support = true
