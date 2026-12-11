@@ -104,6 +104,26 @@ jobs:
           workspaces: fluxome
       - run: cargo test --release --locked -p fluxome --features highs
 
+  glpk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: fluxome
+      - uses: actions/checkout@v7
+        with:
+          repository: cgaray/feasible
+          path: feasible
+      - run: sudo apt-get update && sudo apt-get install -y libglpk-dev
+      - uses: dtolnay/rust-toolchain@stable
+      # as in the jobs above
+      - run: cargo update -p feasible
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fluxome
+      - run: cargo test --release --locked -p fluxome --features glpk
+
   python:
     runs-on: ubuntu-latest
     timeout-minutes: 30

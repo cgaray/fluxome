@@ -8,7 +8,7 @@ __version__: str
 _Path = Union[str, os.PathLike[str]]
 _Id = Union[str, "Reaction", "Metabolite", "Gene"]
 _Ids = Union[_Id, Iterable[_Id]]
-_Solver = Literal["feasible", "highs"]
+_Solver = Literal["feasible", "highs", "glpk"]
 _Rule = Literal["min", "max", "sum"]
 _Values = Union["Expression", Mapping[str, Optional[float]], Iterable[tuple[str, Optional[float]]]]
 

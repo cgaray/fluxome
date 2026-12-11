@@ -1,6 +1,6 @@
 # fluxome
 
-Constraint-based metabolic modeling (FBA and friends) in Rust, with a command line and Python bindings. It reads SBML, COBRA JSON and COBRA Toolbox `.mat` models, gives the same answers as cobrapy, and is much faster: FVA of iML1515 in about 1 s (cobrapy: 54 s), and all 1.15 million gene pairs of iML1515 in about 34 s (cobrapy: about 2 hours). It solves its LPs with the pure-Rust [feasible](https://github.com/cgaray/feasible) solver, or optionally with HiGHS.
+Constraint-based metabolic modeling (FBA and friends) in Rust, with a command line and Python bindings. It reads SBML, COBRA JSON and COBRA Toolbox `.mat` models, gives the same answers as cobrapy, and is much faster: FVA of iML1515 in about 1 s (cobrapy: 54 s), and all 1.15 million gene pairs of iML1515 in about 34 s (cobrapy: about 2 hours). It solves its LPs with the pure-Rust [feasible](https://github.com/cgaray/feasible) solver, or optionally with HiGHS or GLPK.
 
 ```rust
 let model = fluxome::read("e_coli_core.xml")?;

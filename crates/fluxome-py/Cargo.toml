@@ -24,6 +24,8 @@ numpy = { version = "0.30", optional = true }
 [features]
 python = ["dep:pyo3", "dep:numpy"]
 highs = ["fluxome/highs"]
+# GLPK (GPL), linked from an installed copy; see fluxome's `glpk` feature.
+glpk = ["fluxome/glpk"]
 
 [lints]
 workspace = true

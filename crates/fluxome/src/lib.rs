@@ -93,8 +93,8 @@
 //!
 //! # Solvers and the LP
 //!
-//! LPs are solved with [`feasible`] by default, or with HiGHS when fluxome
-//! is built with the `highs` feature; see [`Solver`] and
+//! LPs are solved with [`feasible`] by default, or with HiGHS or GLPK when
+//! fluxome is built with the `highs` or `glpk` feature; see [`Solver`] and
 //! [`solver::set_default_solver`].
 //!
 //! [`FluxProblem`] ([`Model::problem`]) is the LP kept between solves, to
