@@ -8,6 +8,11 @@ section here.
 
 ### Breaking
 
+- A `Model`'s lists are private: read them with `reactions()`,
+  `metabolites()`, `genes()`, `constraints()` and `compartments()`, and
+  change fields through `reactions_mut()` and the like. Editing the lists
+  directly could leave the id lookups stale: after removing a reaction,
+  `PFL` could look up as another reaction (#42).
 - `fva --json` names the optimum `objective`, like the other commands, not
   `optimum` (#39).
 - Naming a reaction twice in an objective is an error instead of adding the
@@ -28,6 +33,8 @@ section here.
   command's `--help` (#40).
 - `fluxome::progress::get()` reports how far the running analysis has come
   (#40).
+- `Model::set_bounds` sets checked bounds, and `Model::without` knocks out
+  genes and reactions together (#42).
 
 ### Fixed
 
