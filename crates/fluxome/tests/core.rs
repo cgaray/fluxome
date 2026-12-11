@@ -485,3 +485,32 @@ fn analyses_refuse_numbers_set_directly() {
         fails("envelope", m.envelope("EX_ac_e").run().map(drop));
     }
 }
+
+/// Inputs that used to give a confusing answer instead of an error.
+#[test]
+fn ambiguous_inputs_are_errors() {
+    let m = ecoli("json");
+    let mut no_objective = m.clone();
+    for r in &mut no_objective.reactions {
+        r.objective_coefficient = 0.0;
+    }
+    let e = no_objective.deletions().run().unwrap_err();
+    assert!(e.to_string().contains("no objective"), "{e}");
+
+    let e = m.dfba().metabolite("EX_glc__D_e", 10.0).metabolite("EX_glc__D_e", 5.0).run().unwrap_err();
+    assert!(e.to_string().contains("tracked twice"), "{e}");
+    let e = m
+        .dfba()
+        .metabolite("EX_glc__D_e", 10.0)
+        .uptake("EX_glc__D_e", 10.0, 0.01)
+        .uptake("EX_glc__D_e", 5.0, 0.01)
+        .run()
+        .unwrap_err();
+    assert!(e.to_string().contains("twice"), "{e}");
+
+    let e = fluxome::Community::new([("a", &m), ("a", &m)]).unwrap_err();
+    assert!(e.to_string().contains("used twice"), "{e}");
+
+    let e = fluxome::read(std::env::temp_dir()).unwrap_err();
+    assert!(e.to_string().contains("directory"), "{e}");
+}

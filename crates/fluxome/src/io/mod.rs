@@ -25,6 +25,9 @@ pub fn read(path: impl AsRef<Path>) -> Result<Model, Error> {
 /// Like [`read`], also returning the problems found reading the file.
 pub fn read_with_warnings(path: impl AsRef<Path>) -> Result<(Model, Vec<String>), Error> {
     let path = path.as_ref();
+    if path.is_dir() {
+        return Err(Error::Model(format!("{} is a directory, not a model file", path.display())));
+    }
     let (format, gzipped) = format(path)?;
     let mut bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
     if gzipped {
@@ -48,6 +51,9 @@ pub fn read_with_warnings(path: impl AsRef<Path>) -> Result<(Model, Vec<String>)
 /// COBRA Toolbox MAT-file, see [`mat::to_bytes`]); a trailing `.gz` gzips it.
 pub fn write(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
+    if path.is_dir() {
+        return Err(Error::Model(format!("{} is a directory; give a file name", path.display())));
+    }
     let (format, gzipped) = format(path)?;
     let bytes = match format {
         Format::Json => json::to_string(model)?.into_bytes(),

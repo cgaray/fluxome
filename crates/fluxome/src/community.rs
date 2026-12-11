@@ -65,9 +65,13 @@ impl Community {
         let mut joint = Model::new("community");
         let mut out = Vec::new();
         let mut exchanges: Vec<(String, f64, f64)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (name, m) in members {
             if name.is_empty() || name.contains("__") {
                 return Err(Error::Model(format!("member name {name:?} must be nonempty and without \"__\"")));
+            }
+            if !seen.insert(name) {
+                return Err(Error::Model(format!("member name {name:?} is used twice")));
             }
             let objective: Vec<usize> = (0..m.num_reactions()).filter(|&j| m.reactions[j].objective_coefficient != 0.0).collect();
             let [biomass] = objective[..] else {

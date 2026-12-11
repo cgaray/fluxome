@@ -109,6 +109,9 @@ impl Dfba<'_> {
             if !(s >= 0.0 && s.is_finite()) {
                 return Err(Error::Model(format!("concentration {s} for {:?} must be a non-negative number", m.reactions[j].id)));
             }
+            if tracked.iter().any(|t: &(usize, f64)| t.0 == j) {
+                return Err(Error::Model(format!("{:?} is tracked twice", m.reactions[j].id)));
+            }
             tracked.push((j, s));
         }
         let mut kinetics: HashMap<usize, (f64, f64)> = HashMap::new();
@@ -126,7 +129,9 @@ impl Dfba<'_> {
                     m.reactions[j].id
                 )));
             }
-            kinetics.insert(j, (vmax, km));
+            if kinetics.insert(j, (vmax, km)).is_some() {
+                return Err(Error::Model(format!("uptake kinetics for {:?} are given twice", m.reactions[j].id)));
+            }
         }
         // uptake is negative flux for `met <=>`; flip reactions written the other way
         let sign: Vec<f64> = tracked.iter().map(|&(j, _)| -m.reactions[j].metabolites[0].1).collect();
