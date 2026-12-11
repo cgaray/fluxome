@@ -4,7 +4,7 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
-## Unreleased
+## 0.2.0 - 2026-12-11
 
 ### Breaking
 

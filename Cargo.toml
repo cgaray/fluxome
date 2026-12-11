@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fluxome", "crates/fluxome-cli", "crates/fluxome-py"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 # let-chains (1.88); checked by the msrv job in .github/workflows/ci.yml
 rust-version = "1.88"
@@ -14,7 +14,7 @@ repository = "https://github.com/cgaray/fluxome"
 [workspace.dependencies]
 # versions as well as paths: cargo-deny rejects bare path (wildcard)
 # dependencies, and crates.io needs them to publish
-fluxome = { path = "crates/fluxome", version = "0.1.1" }
+fluxome = { path = "crates/fluxome", version = "0.2.0" }
 # the solver: the local checkout of cgaray/feasible next to this repository
 feasible = { path = "../feasible", version = "0.5" }
 
