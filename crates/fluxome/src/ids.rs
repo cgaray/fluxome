@@ -72,35 +72,51 @@ impl Ids {
         Error::NotFound { kind: self.kind, id: id.to_string(), suggestion: self.closest(id) }
     }
 
-    /// The id most like `id`: equal ignoring case, or else within a small
-    /// edit distance.
+    /// The id most like `id`: equal ignoring case, within a small edit
+    /// distance, or else the only id that starts with or contains it.
     fn closest(&self, id: &str) -> Option<String> {
         if let Some(same) = self.ids.iter().find(|x| x.eq_ignore_ascii_case(id)) {
             return Some(same.clone());
         }
         let lower = id.to_ascii_lowercase();
         let limit = (id.chars().count() / 4).clamp(1, 3);
-        self.ids
+        let near = self
+            .ids
             .iter()
             .map(|x| (edit_distance(&lower, &x.to_ascii_lowercase()), x))
             .filter(|(d, _)| *d <= limit)
             .min_by_key(|(d, _)| *d)
-            .map(|(_, x)| x.clone())
+            .map(|(_, x)| x.clone());
+        let only = |test: &dyn Fn(&str) -> bool| {
+            let mut hits = self.ids.iter().filter(|x| test(&x.to_ascii_lowercase()));
+            match (hits.next(), hits.next()) {
+                (Some(x), None) => Some(x.clone()),
+                _ => None,
+            }
+        };
+        near.or_else(|| only(&|x| x.starts_with(&lower))).or_else(|| only(&|x| x.contains(&lower)))
     }
 }
 
-/// Levenshtein distance.
+/// Edit distance, counting a swap of neighbours as one edit (`PKF` is one
+/// edit from `PFK`).
 fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut cur = vec![i + 1; b.len() + 1];
-        for (j, &cb) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
-        }
-        prev = cur;
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
     }
-    prev[b.len()]
+    d[0] = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let mut x = (d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1])).min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                x = x.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = x;
+        }
+    }
+    d[a.len()][b.len()]
 }
 
 /// An id or an index naming one entity of a model: `"PGK"`, `String`, or
@@ -160,6 +176,11 @@ mod tests {
         assert_eq!(suggestion("pgk").as_deref(), Some("PGK"));
         assert_eq!(suggestion("EX_glc_D_e").as_deref(), Some("EX_glc__D_e"));
         assert_eq!(suggestion("ZZZ"), None);
+        assert_eq!(suggestion("PKF").as_deref(), Some("PFK"));
+        assert_eq!(suggestion("biomass").as_deref(), Some("BIOMASS_Ecoli_core_w_GAM"));
+        assert_eq!(suggestion("EX_glc").as_deref(), Some("EX_glc__D_e"));
+        // `P` starts two ids
+        assert_eq!(suggestion("P"), None);
         assert_eq!(edit_distance("kitten", "sitting"), 3);
     }
 }

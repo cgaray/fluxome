@@ -3,6 +3,7 @@
 //! Output is a readable table in a terminal, tab-separated values when piped
 //! (or with `--tsv`), and JSON with `--json`.
 
+mod complete;
 mod style;
 
 use std::io::{BufWriter, IsTerminal, Write};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::builder::TypedValueParser;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use fluxome::expression::Combine;
 use fluxome::{
     Coverage, DeletionResult, EnvelopeResult, Error, Expression, Medium, Model, Normalize, PhasePlaneResult, QualityReport,
@@ -55,9 +56,10 @@ enum ColorChoice {
 #[derive(Args)]
 struct Input {
     /// Model file: SBML (.xml, .sbml), COBRA JSON (.json) or COBRA Toolbox MATLAB (.mat).
+    #[arg(add = complete::model_file())]
     model: PathBuf,
     /// Replace the objective, e.g. `EX_ac_e` or `ATPM=1,EX_o2_e=0.1`.
-    #[arg(long, value_name = "REACTION[=COEF],...")]
+    #[arg(long, value_name = "REACTION[=COEF],...", add = complete::objective())]
     objective: Option<String>,
     /// Minimize the objective instead of maximizing it.
     #[arg(long)]
@@ -65,11 +67,11 @@ struct Input {
     /// Set reactions' bounds, e.g. `EX_o2_e=0:1000` (no oxygen uptake); an
     /// empty side keeps the model's (`EX_glc__D_e=-5:`), and `inf` is
     /// unbounded.
-    #[arg(long, value_name = "REACTION=LO:HI,...", value_delimiter = ',')]
+    #[arg(long, value_name = "REACTION=LO:HI,...", value_delimiter = ',', add = complete::bounds())]
     bounds: Vec<String>,
     /// Knock out genes or reactions, e.g. `b1779,PFL`: the reactions are
     /// blocked, and so is every reaction whose rule fails without the genes.
-    #[arg(long, value_name = "GENE|REACTION,...", value_delimiter = ',')]
+    #[arg(long, value_name = "GENE|REACTION,...", value_delimiter = ',', add = complete::genes_or_reactions())]
     knockout: Vec<String>,
 }
 
@@ -131,6 +133,22 @@ enum Command {
         #[command(flatten)]
         input: Input,
     },
+    /// Search reactions, metabolites and genes by id or name, e.g. `glucose`.
+    Find {
+        #[command(flatten)]
+        input: Input,
+        /// Text to look for in ids and names, ignoring case.
+        query: String,
+    },
+    /// Reactions, metabolites or genes in detail: equation, bounds, gene
+    /// rule, and the reactions a metabolite or gene takes part in.
+    Show {
+        #[command(flatten)]
+        input: Input,
+        /// Ids of reactions, metabolites or genes.
+        #[arg(required = true, value_delimiter = ',', add = complete::any_id())]
+        ids: Vec<String>,
+    },
     /// Flux balance analysis: an optimal flux distribution.
     Fba {
         #[command(flatten)]
@@ -170,6 +188,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// Reactions to analyze (default: all).
+        #[arg(add = complete::reactions())]
         reactions: Vec<String>,
         /// Fraction of the optimum to keep (0: the whole feasible space).
         #[arg(value_parser = number, long, default_value_t = 1.0)]
@@ -183,6 +202,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// Genes or reactions to delete (default: all).
+        #[arg(add = complete::genes_or_reactions())]
         ids: Vec<String>,
         /// Delete reactions instead of genes.
         #[arg(long)]
@@ -225,9 +245,10 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// The reaction whose range is computed, e.g. `EX_ac_e`.
+        #[arg(add = complete::reactions())]
         target: String,
         /// x axis reaction (default: the objective); repeat for a grid.
-        #[arg(long = "x", value_name = "REACTION")]
+        #[arg(long = "x", value_name = "REACTION", add = complete::reactions())]
         x: Vec<String>,
         /// Points per x axis.
         #[arg(long, default_value_t = 20)]
@@ -238,8 +259,10 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// First axis reaction.
+        #[arg(add = complete::reactions())]
         x: String,
         /// Second axis reaction.
+        #[arg(add = complete::reactions())]
         y: String,
         /// Points per axis.
         #[arg(long, default_value_t = 20)]
@@ -279,6 +302,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// The database of candidate reactions (any model file).
+        #[arg(add = complete::model_file())]
         universal: PathBuf,
         /// Objective value to reach (default: 1% of what the whole database allows).
         #[arg(value_parser = number, long)]
@@ -295,6 +319,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// The product's reaction, e.g. `EX_succ_e`.
+        #[arg(add = complete::reactions())]
         target: String,
         /// The most knockouts.
         #[arg(short = 'k', long, default_value_t = 1)]
@@ -303,14 +328,14 @@ enum Command {
         #[arg(value_parser = number, long, default_value_t = 0.0)]
         min_growth: f64,
         /// Reactions that may be knocked out (default: non-essential internal reactions with gene rules).
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, value_delimiter = ',', add = complete::reactions())]
         candidates: Vec<String>,
     },
     /// SteadyCom: the growth rate and abundances of a community of models
     /// sharing their external compartment.
     Community {
         /// Member models (two or more).
-        #[arg(required = true, num_args = 2..)]
+        #[arg(required = true, num_args = 2.., add = complete::model_file())]
         models: Vec<PathBuf>,
         /// Member names, comma-separated (default: the file stems).
         #[arg(long, value_delimiter = ',')]
@@ -329,7 +354,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// Core reactions; `@FILE` reads ids from a file, one per line.
-        #[arg(required = true)]
+        #[arg(required = true, add = complete::reactions())]
         core: Vec<String>,
         /// Write the context-specific model to this file.
         #[arg(long, value_name = "FILE")]
@@ -343,10 +368,10 @@ enum Command {
         #[arg(value_parser = number, long, default_value_t = 0.01)]
         biomass: f64,
         /// A tracked metabolite by its exchange and initial concentration (mmol/L), e.g. `EX_glc__D_e=15`.
-        #[arg(long = "metabolite", value_name = "EXCHANGE=MM", required = true)]
+        #[arg(long = "metabolite", value_name = "EXCHANGE=MM", required = true, add = complete::bounds())]
         metabolites: Vec<String>,
         /// Michaelis-Menten uptake, e.g. `EX_glc__D_e=10:0.015` (vmax mmol/gDW/h : Km mM).
-        #[arg(long = "uptake", value_name = "EXCHANGE=VMAX:KM")]
+        #[arg(long = "uptake", value_name = "EXCHANGE=VMAX:KM", add = complete::bounds())]
         uptakes: Vec<String>,
         /// Time step (h).
         #[arg(value_parser = number, long, default_value_t = 0.1)]
@@ -517,11 +542,22 @@ fn without(model: Model, ids: &[String]) -> Result<Model, Error> {
             (Some(_), Some(_)) => return Err(Error::Model(format!("--knockout {id:?} is both a gene and a reaction"))),
             (Some(_), None) => genes.push(id),
             (None, Some(_)) => reactions.push(id),
-            (None, None) => return Err(Error::Model(format!("--knockout: no gene or reaction {id:?}"))),
+            (None, None) => {
+                let suggestion = closest([model.require_gene(id), model.require_reaction(id)]);
+                return Err(Error::NotFound { kind: "gene or reaction", id: id.to_string(), suggestion });
+            }
         }
     }
     let model = if genes.is_empty() { model } else { model.without_genes(genes)? };
     Ok(if reactions.is_empty() { model } else { model.without_reactions(reactions)? })
+}
+
+/// The first id suggested by lookups that failed.
+fn closest(lookups: impl IntoIterator<Item = Result<usize, Error>>) -> Option<String> {
+    lookups.into_iter().find_map(|r| match r {
+        Err(Error::NotFound { suggestion, .. }) => suggestion,
+        _ => None,
+    })
 }
 
 /// `maximize BIOMASS_Ecoli_core_w_GAM`, or the weighted sum.
@@ -536,7 +572,242 @@ fn objective_text(m: &Model) -> String {
     if terms.is_empty() { format!("{sense} nothing (no objective)") } else { format!("{sense} {}", terms.join(" + ")) }
 }
 
+/// A reaction, metabolite or gene of a model, by index.
+#[derive(Clone, Copy)]
+enum Item {
+    Reaction(usize),
+    Metabolite(usize),
+    Gene(usize),
+}
+
+impl Item {
+    /// Everything with this id (an id may name both a gene and a reaction).
+    fn all(m: &Model, id: &str) -> Vec<Item> {
+        [m.reaction_index(id).map(Item::Reaction), m.metabolite_index(id).map(Item::Metabolite), m.gene_index(id).map(Item::Gene)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The one item with this id, or an error suggesting the closest id.
+    fn of(m: &Model, id: &str) -> Result<Item, Error> {
+        match Item::all(m, id)[..] {
+            [x] => Ok(x),
+            [] => {
+                let suggestion = closest([m.require_reaction(id), m.require_metabolite(id), m.require_gene(id)]);
+                Err(Error::NotFound { kind: "reaction, metabolite or gene", id: id.to_string(), suggestion })
+            }
+            _ => Err(Error::Model(format!("{id:?} names more than one of a reaction, a metabolite and a gene"))),
+        }
+    }
+
+    fn kind(self) -> &'static str {
+        match self {
+            Item::Reaction(_) => "reaction",
+            Item::Metabolite(_) => "metabolite",
+            Item::Gene(_) => "gene",
+        }
+    }
+
+    fn id(self, m: &Model) -> &str {
+        match self {
+            Item::Reaction(j) => &m.reactions[j].id,
+            Item::Metabolite(i) => &m.metabolites[i].id,
+            Item::Gene(g) => &m.genes[g].id,
+        }
+    }
+
+    fn name(self, m: &Model) -> &str {
+        match self {
+            Item::Reaction(j) => &m.reactions[j].name,
+            Item::Metabolite(i) => &m.metabolites[i].name,
+            Item::Gene(g) => &m.genes[g].name,
+        }
+    }
+
+    /// The reactions a metabolite or gene takes part in.
+    fn reactions(self, m: &Model) -> Vec<usize> {
+        let uses = |j: usize| match self {
+            Item::Reaction(_) => false,
+            Item::Metabolite(i) => m.reactions[j].metabolites.iter().any(|&(k, _)| k == i),
+            Item::Gene(g) => m.reactions[j].gpr.as_ref().is_some_and(|r| r.genes().contains(&g)),
+        };
+        (0..m.num_reactions()).filter(|&j| uses(j)).collect()
+    }
+
+    /// Field name and value, as shown and in TSV.
+    fn fields(self, m: &Model) -> Vec<(&'static str, String)> {
+        let mut f = Vec::new();
+        match self {
+            Item::Reaction(j) => {
+                let r = &m.reactions[j];
+                f.push(("equation", m.equation(j).unwrap_or_default()));
+                f.push(("bounds", format!("{} to {}", short(r.lower_bound), short(r.upper_bound))));
+                f.push(("genes", m.gene_rule(j)));
+                f.push(("subsystem", r.subsystem.clone()));
+                if r.objective_coefficient != 0.0 {
+                    f.push(("objective", r.objective_coefficient.to_string()));
+                }
+            }
+            Item::Metabolite(i) => {
+                let x = &m.metabolites[i];
+                f.push(("compartment", x.compartment.clone()));
+                f.push(("formula", x.formula.clone().unwrap_or_default()));
+                f.push(("charge", x.charge.map_or(String::new(), |c| c.to_string())));
+            }
+            Item::Gene(_) => {}
+        }
+        f.retain(|(_, v)| !v.is_empty());
+        f
+    }
+
+    fn json(self, m: &Model) -> Value {
+        let mut o = json!({"kind": self.kind(), "id": self.id(m), "name": self.name(m)});
+        let map = o.as_object_mut().expect("an object");
+        match self {
+            Item::Reaction(j) => {
+                let r = &m.reactions[j];
+                map.insert("equation".into(), json!(m.equation(j).unwrap_or_default()));
+                // null: unbounded
+                let finite = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
+                map.insert("lower_bound".into(), finite(r.lower_bound));
+                map.insert("upper_bound".into(), finite(r.upper_bound));
+                map.insert("gene_rule".into(), json!(m.gene_rule(j)));
+                map.insert("subsystem".into(), json!(r.subsystem));
+                // + 0.0: no -0
+                map.insert("objective_coefficient".into(), json!(r.objective_coefficient + 0.0));
+            }
+            Item::Metabolite(i) => {
+                let x = &m.metabolites[i];
+                map.insert("compartment".into(), json!(x.compartment));
+                map.insert("formula".into(), json!(x.formula));
+                map.insert("charge".into(), json!(x.charge));
+            }
+            Item::Gene(_) => {}
+        }
+        if !matches!(self, Item::Reaction(_)) {
+            let ids: Vec<&str> = self.reactions(m).into_iter().map(|j| m.reactions[j].id.as_str()).collect();
+            map.insert("reactions".into(), json!(ids));
+        }
+        o
+    }
+}
+
 impl<W: Write> Out<W> {
+    /// Reactions, metabolites and genes whose id or name contains `query`:
+    /// exact ids first, then ids starting with it, then the rest.
+    fn find(&mut self, m: &Model, query: &str) -> std::io::Result<()> {
+        let q = query.to_lowercase();
+        let all = (0..m.num_reactions())
+            .map(Item::Reaction)
+            .chain((0..m.num_metabolites()).map(Item::Metabolite))
+            .chain((0..m.num_genes()).map(Item::Gene));
+        let mut hits: Vec<(u8, Item)> = all
+            .filter_map(|x| {
+                let id = x.id(m).to_lowercase();
+                let rank = if id == q {
+                    0
+                } else if id.starts_with(&q) {
+                    1
+                } else if id.contains(&q) {
+                    2
+                } else if x.name(m).to_lowercase().contains(&q) {
+                    3
+                } else {
+                    return None;
+                };
+                Some((rank, x))
+            })
+            .collect();
+        hits.sort_by_key(|&(rank, _)| rank);
+        let equation = |x: Item| match x {
+            Item::Reaction(j) => m.equation(j).unwrap_or_default(),
+            _ => String::new(),
+        };
+        match self.format {
+            Format::Json => {
+                let matches: Vec<Value> = hits
+                    .iter()
+                    .map(|&(_, x)| {
+                        let mut o = json!({"kind": x.kind(), "id": x.id(m), "name": x.name(m)});
+                        if let Item::Reaction(_) = x {
+                            o["equation"] = json!(equation(x));
+                        }
+                        o
+                    })
+                    .collect();
+                writeln!(self.w, "{}", json!({"matches": matches}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "kind\tid\tname\tequation")?;
+                for &(_, x) in &hits {
+                    writeln!(self.w, "{}\t{}\t{}\t{}", x.kind(), x.id(m), x.name(m), equation(x))?;
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                if hits.is_empty() {
+                    return writeln!(self.w, "{}", s.dim(&format!("nothing in {} matches {query:?}", m.id)));
+                }
+                let mut t = Table::new(&[("", Align::Left), ("id", Align::Left), ("name", Align::Left), ("", Align::Left)]);
+                for &(_, x) in &hits {
+                    t.row(vec![s.dim(x.kind()), x.id(m).to_string(), x.name(m).to_string(), s.dim(&equation(x))]);
+                }
+                write!(self.w, "{}", t.render(s))
+            }
+        }
+    }
+
+    fn show(&mut self, m: &Model, items: &[Item]) -> std::io::Result<()> {
+        match self.format {
+            Format::Json => {
+                let items: Vec<Value> = items.iter().map(|x| x.json(m)).collect();
+                writeln!(self.w, "{}", json!({"items": items}))
+            }
+            Format::Tsv => {
+                writeln!(self.w, "id\tfield\tvalue")?;
+                for &x in items {
+                    let id = x.id(m);
+                    writeln!(self.w, "{id}\tkind\t{}", x.kind())?;
+                    writeln!(self.w, "{id}\tname\t{}", x.name(m))?;
+                    for (k, v) in x.fields(m) {
+                        writeln!(self.w, "{id}\t{k}\t{v}")?;
+                    }
+                    for j in x.reactions(m) {
+                        writeln!(self.w, "{id}\treaction\t{}", m.reactions[j].id)?;
+                    }
+                }
+                Ok(())
+            }
+            Format::Pretty => {
+                let s = self.style;
+                for (k, &x) in items.iter().enumerate() {
+                    if k > 0 {
+                        writeln!(self.w)?;
+                    }
+                    let name = x.name(m);
+                    writeln!(
+                        self.w,
+                        "{}  {}",
+                        s.bold(x.id(m)),
+                        s.dim(&format!("{}{}", x.kind(), if name.is_empty() { String::new() } else { format!(" · {name}") }))
+                    )?;
+                    write!(self.w, "{}", fields(s, &x.fields(m)))?;
+                    let reactions = x.reactions(m);
+                    if !reactions.is_empty() {
+                        let mut t = Table::new(&[("reaction", Align::Left), ("equation", Align::Left)]);
+                        for j in reactions {
+                            t.row(vec![m.reactions[j].id.clone(), s.dim(&m.equation(j).unwrap_or_default())]);
+                        }
+                        write!(self.w, "{}", t.render(s))?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// The first lines of pretty output: model and objective.
     fn title(&mut self, m: &Model, extra: &str) -> std::io::Result<()> {
         let s = self.style;
@@ -851,10 +1122,10 @@ impl<W: Write> Out<W> {
         match self.format {
             Format::Json => {
                 let ranges: Map<String, Value> = r.iter().map(|(id, lo, hi)| (id.to_string(), json!([lo, hi]))).collect();
-                writeln!(self.w, "{}", json!({"optimum": r.optimum, "fraction": fraction, "ranges": ranges}))
+                writeln!(self.w, "{}", json!({"objective": r.optimum, "fraction": fraction, "ranges": ranges}))
             }
             Format::Tsv => {
-                writeln!(self.w, "# optimum\t{}", r.optimum)?;
+                writeln!(self.w, "# objective\t{}", r.optimum)?;
                 writeln!(self.w, "reaction\tminimum\tmaximum")?;
                 for (id, lo, hi) in r.iter() {
                     writeln!(self.w, "{id}\t{lo}\t{hi}")?;
@@ -870,7 +1141,7 @@ impl<W: Write> Out<W> {
                 };
                 self.title(m, "")?;
                 writeln!(self.w)?;
-                writeln!(self.w, "  {}  {}  {}", s.dim("optimum"), s.bold(&num(r.optimum)), s.dim(&format!("ranges {at}")))?;
+                writeln!(self.w, "  {}  {}  {}", s.dim("objective"), s.bold(&num(r.optimum)), s.dim(&format!("ranges {at}")))?;
                 writeln!(self.w)?;
                 let mut t = Table::new(&[
                     ("reaction", Align::Left),
@@ -1187,6 +1458,12 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
     fluxome::solver::set_default_solver(cli.solver)?;
     match &cli.command {
         Command::Info { input } => out.info(&read(input, err)?)?,
+        Command::Find { input, query } => out.find(&read(input, err)?, query)?,
+        Command::Show { input, ids } => {
+            let m = read(input, err)?;
+            let items = ids.iter().map(|id| Item::of(&m, id)).collect::<Result<Vec<_>, _>>()?;
+            out.show(&m, &items)?
+        }
         Command::Fba { input, all, summary, loopless, geometric } => {
             let m = read(input, err)?;
             let mut sol = if *geometric { m.geometric_fba().run()? } else { m.fba()? };
@@ -1571,7 +1848,12 @@ fn report(e: &(dyn std::error::Error + 'static), model: Option<&Path>, s: Style)
                 Some(x) => eprintln!("  {} did you mean {}?", s.cyan("help:"), s.bold(&format!("{x:?}"))),
                 None => {
                     if let Some(m) = model {
-                        eprintln!("  {} `fluxome info {}` describes the model", s.cyan("help:"), m.display());
+                        let word = if id.starts_with('#') { "" } else { id.as_str() };
+                        eprintln!(
+                            "  {} `fluxome find {} {word}` searches the model's ids and names",
+                            s.cyan("help:"),
+                            m.display()
+                        );
                     }
                 }
             }
@@ -1588,8 +1870,50 @@ fn report(e: &(dyn std::error::Error + 'static), model: Option<&Path>, s: Style)
     }
 }
 
+/// The error as JSON, for `--json`: `{"error": {"kind": ..., "message": ...}}`
+/// with the id and suggestion of an unknown id.
+fn error_json(e: &(dyn std::error::Error + 'static)) -> Value {
+    let fluxome = e.downcast_ref::<Error>();
+    let mut o = json!({"kind": error_kind(e), "message": e.to_string()});
+    if let Some(Error::NotFound { id, suggestion, .. }) = fluxome {
+        o["id"] = json!(id);
+        o["suggestion"] = json!(suggestion);
+    }
+    json!({"error": o})
+}
+
+fn error_kind(e: &(dyn std::error::Error + 'static)) -> &'static str {
+    match e.downcast_ref::<Error>() {
+        Some(Error::NotFound { .. }) => "not_found",
+        Some(e) if e.is_infeasible() => "infeasible",
+        Some(e) if e.is_unbounded() => "unbounded",
+        _ => "error",
+    }
+}
+
+/// 1 for errors; 3 when the problem has no optimum (infeasible or
+/// unbounded), an answer about the model rather than a failure. clap uses 2
+/// for usage errors.
+fn exit_code(e: &(dyn std::error::Error + 'static)) -> ExitCode {
+    match error_kind(e) {
+        "infeasible" | "unbounded" => ExitCode::from(3),
+        _ => ExitCode::FAILURE,
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // usage errors as JSON too, on stdout beside clap's text on stderr
+        Err(e) if e.use_stderr() && std::env::args().skip(1).any(|a| a == "--json") => {
+            let text = e.to_string();
+            let message = text.lines().next().unwrap_or_default().trim_start_matches("error: ");
+            println!("{}", json!({"error": {"kind": "usage", "message": message}}));
+            e.exit()
+        }
+        Err(e) => e.exit(),
+    };
     let stdout = std::io::stdout();
     let tty = stdout.is_terminal();
     let color = |is_tty: bool| match cli.color {
@@ -1607,6 +1931,8 @@ fn main() -> ExitCode {
     let err_style = Style { color: color(std::io::stderr().is_terminal()) };
     let model = match &cli.command {
         Command::Info { input }
+        | Command::Find { input, .. }
+        | Command::Show { input, .. }
         | Command::Fba { input, .. }
         | Command::Pfba { input, .. }
         | Command::Fva { input, .. }
@@ -1636,7 +1962,11 @@ fn main() -> ExitCode {
         }
         Err(e) => {
             report(e.as_ref(), Some(&model), err_style);
-            ExitCode::FAILURE
+            if format == Format::Json {
+                // stdout may be closed; the error is on stderr either way
+                let _ = writeln!(out.w, "{}", error_json(e.as_ref())).and_then(|()| out.w.flush());
+            }
+            exit_code(e.as_ref())
         }
     }
 }
