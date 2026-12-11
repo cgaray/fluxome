@@ -338,7 +338,9 @@ dependencies = [
 
 [[package]]
 name = "feasible"
-version = "0.5.1"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91ba353f9fefafd043e4a4350e0e052a393eb1812cc709a1b46f31ae80c813c8"
 dependencies = [
  "ctrlc",
  "faer",

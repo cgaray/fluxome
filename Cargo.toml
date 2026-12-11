@@ -15,8 +15,8 @@ repository = "https://github.com/cgaray/fluxome"
 # versions as well as paths: cargo-deny rejects bare path (wildcard)
 # dependencies, and crates.io needs them to publish
 fluxome = { path = "crates/fluxome", version = "0.2.1" }
-# the solver: the local checkout of cgaray/feasible next to this repository
-feasible = { path = "../feasible", version = "0.5" }
+# the solver
+feasible = "0.5"
 
 # Unsafe code is refused everywhere but the HiGHS and GLPK C bridges
 # (crates/fluxome/src/solver/{highs,glpk}.rs), which allow it for themselves.

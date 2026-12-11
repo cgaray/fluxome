@@ -16,7 +16,7 @@ print(sol.objective, sol["EX_glc__D_e"])
 pip install fluxome          # Python 3.9 or newer
 ```
 
-The wheels on PyPI use the default solver. To build from a checkout instead, next to feasible as in [Getting started](getting-started.md), use [maturin](https://www.maturin.rs). It needs Rust 1.88 or newer:
+The wheels on PyPI use the default solver. To build from a checkout instead, use [maturin](https://www.maturin.rs). It needs Rust 1.88 or newer:
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
