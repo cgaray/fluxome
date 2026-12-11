@@ -454,6 +454,37 @@ def test_threads_share_a_model(model):
     assert all(math.isclose(z, GROWTH, rel_tol=1e-7) for z in results)
 
 
+def test_editing_during_a_solve_raises_runtime_error(model):
+    # a running analysis keeps the model borrowed: a change made through a
+    # handle is a RuntimeError, never a PanicException (#7)
+    done = threading.Event()
+
+    def work():
+        while not done.is_set():
+            model.fva()
+
+    t = threading.Thread(target=work)
+    t.start()
+    errors, deadline = [], time.perf_counter() + 2
+    try:
+        while time.perf_counter() < deadline and len(errors) < 20:
+            for change in (
+                lambda: setattr(model.reactions["PGK"], "lower_bound", -5),
+                lambda: setattr(model.metabolites["atp_c"], "name", "ATP"),
+                lambda: setattr(model.genes["b0001"] if "b0001" in model.genes else model.genes[0], "name", "x"),
+            ):
+                try:
+                    change()
+                except RuntimeError as e:
+                    errors.append(e)
+    finally:
+        done.set()
+        t.join()
+    if not errors:
+        pytest.skip("no change landed during a solve")
+    assert all("in use by another thread" in str(e) for e in errors)
+
+
 # ---- numpy and pandas (optional) ----
 
 
