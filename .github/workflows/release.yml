@@ -87,10 +87,17 @@ jobs:
     permissions:
       id-token: write
     steps:
+      # only the Python packages: the command-line archives (cli-*) are
+      # artifacts of the same run, and PyPI refuses them
       - uses: actions/download-artifact@v8
         with:
+          pattern: wheels-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdist
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   crates:
