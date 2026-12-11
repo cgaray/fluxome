@@ -46,6 +46,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # feasible's main moves ahead of Cargo.lock (a version bump is enough
+      # to fail --locked): take its current version, keep the rest locked
+      - run: cargo update -p feasible
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fluxome
@@ -93,6 +96,9 @@ jobs:
           repository: cgaray/feasible
           path: feasible
       - uses: dtolnay/rust-toolchain@stable
+      # feasible's main moves ahead of Cargo.lock (a version bump is enough
+      # to fail --locked): take its current version, keep the rest locked
+      - run: cargo update -p feasible
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fluxome
@@ -110,6 +116,9 @@ jobs:
           repository: cgaray/feasible
           path: feasible
       - uses: dtolnay/rust-toolchain@stable
+      # feasible's main moves ahead of Cargo.lock (a version bump is enough
+      # to fail --locked): take its current version, keep the rest locked
+      - run: cargo update -p feasible
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fluxome
