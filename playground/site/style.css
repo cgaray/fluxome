@@ -84,8 +84,13 @@ td.bar i { position: absolute; top: 8px; bottom: 8px; background: var(--accent);
 #drop[hidden] { display: none; }
 
 @media (max-width: 760px) {
-  main { grid-template-columns: 1fr; }
-  aside { border-right: 0; border-bottom: 1px solid var(--line); }
+  /* one column that scrolls as a page: the setup, then the results */
+  html, body { height: auto; }
+  main { display: block; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  #tabs { overflow-x: auto; scrollbar-width: none; }
+  #tabs button { flex: none; padding: 8px 10px; }
+  #count { white-space: nowrap; }
   #medium { max-height: 30vh; }
   .topbar nav { gap: 10px; font-size: 13px; }
   #results-pane { padding: 12px; overflow: visible; }

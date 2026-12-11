@@ -65,4 +65,11 @@ const garbage = load('model.xml', enc.encode('<not sbml'));
 check(!garbage.ok, 'an unreadable file is an error', garbage);
 const still = run({ action: 'fba' });
 check(still.ok && close(still.objective, 0.8739215), 'the loaded model survives a failed load', still);
+// inputs that once crashed the module (a trap, not an error)
+const plusInf = run({ action: 'fba', edits: { bounds: { EX_glc__D_e: [1e300, 1e300] } } });
+check(!plusInf.ok && /inf/.test(plusInf.error), 'a lower bound of +inf is an error', plusInf);
+const manyPoints = run({ action: 'envelope', edits: {}, target: 'EX_ac_e', points: 1e15 });
+check(!manyPoints.ok && /points/.test(manyPoints.error), 'too many envelope points is an error', manyPoints);
+const free = run({ action: 'fva', fraction: 0, edits: { bounds: { EX_glc__D_e: [-1e300, 1000], EX_o2_e: [-1e300, 1000] } } });
+check(free.ok && free.ranges.flat().every((x) => typeof x === 'number'), 'FVA ranges are numbers (±1e300 for unbounded)', free.error);
 console.log('playground smoke test passed');

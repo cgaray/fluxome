@@ -146,7 +146,14 @@ fn edited(request: &Value) -> Result<Model, String> {
     if let Some(bounds) = edits["bounds"].as_object() {
         for (id, b) in bounds {
             let j = m.require_reaction(id.as_str()).map_err(|e| e.to_string())?;
-            let (lower, upper) = (unbound(&b[0]).ok_or("bad bound")?, unbound(&b[1]).ok_or("bad bound")?);
+            let (lower, upper) = (unbound(&b[0]), unbound(&b[1]));
+            let (Some(lower), Some(upper)) = (lower, upper) else {
+                return Err(format!("{id}: bounds must be numbers"));
+            };
+            // feasible panics on these, so they never reach it
+            if lower == f64::INFINITY || upper == f64::NEG_INFINITY {
+                return Err(format!("{id}: a flux can't be at least +inf or at most -inf"));
+            }
             if lower > upper {
                 return Err(format!("{id}: lower bound {lower} above upper bound {upper}"));
             }
@@ -171,6 +178,9 @@ fn edited(request: &Value) -> Result<Model, String> {
     Ok(m)
 }
 
+/// More envelope points take seconds and then gigabytes.
+const MAX_POINTS: f64 = 1000.0;
+
 fn handle(request: &Value) -> Result<Value, String> {
     let action = request["action"].as_str().unwrap_or("");
     if action == "version" {
@@ -190,7 +200,8 @@ fn handle(request: &Value) -> Result<Value, String> {
         }
         "fva" => {
             let r = m.fva().fraction(number("fraction", 1.0)).run().map_err(err)?;
-            json!({ "ranges": r.iter().map(|(_, lo, hi)| [lo, hi]).collect::<Vec<_>>() })
+            // an unbounded range is ±1e300, as in `describe`; JSON has no infinity
+            json!({ "ranges": r.iter().map(|(_, lo, hi)| [finite(lo), finite(hi)]).collect::<Vec<_>>() })
         }
         "deletions" => {
             let d = if request["target"] == "reactions" { m.deletions().reactions() } else { m.deletions() };
@@ -199,8 +210,12 @@ fn handle(request: &Value) -> Result<Value, String> {
         }
         "envelope" => {
             let target = request["target"].as_str().ok_or("no target reaction")?;
-            let r = m.envelope(target).points(number("points", 20.0) as usize).run().map_err(err)?;
-            json!({ "points": r.points.iter().map(|p| json!({ "x": p.x[0], "min": p.min, "max": p.max })).collect::<Vec<_>>() })
+            let points = number("points", 20.0);
+            if !(1.0..=MAX_POINTS).contains(&points) {
+                return Err(format!("points: between 1 and {MAX_POINTS}"));
+            }
+            let r = m.envelope(target).points(points as usize).run().map_err(err)?;
+            json!({ "points": r.points.iter().map(|p| json!({ "x": p.x[0], "min": p.min.map(finite), "max": p.max.map(finite) })).collect::<Vec<_>>() })
         }
         "check" => {
             let r = m.check().run().map_err(err)?;
