@@ -25,6 +25,10 @@ highs-sys = { version = "1.15", optional = true }
 [features]
 # The HiGHS LP solver as an alternative backend (builds HiGHS from source; needs cmake and a C++ compiler).
 highs = ["dep:highs-sys"]
+# The GLPK LP/MILP solver as an alternative backend. Links to an installed
+# GLPK (Homebrew `glpk`, Debian `libglpk-dev`; or set GLPK_LIB_DIR). GLPK is
+# GPL: a build with this feature, if distributed, carries GLPK's GPL terms.
+glpk = []
 
 [lints]
 workspace = true

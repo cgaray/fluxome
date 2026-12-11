@@ -25,6 +25,8 @@ serde_json = "1"
 [features]
 # The HiGHS LP solver (`--solver highs`); needs cmake and a C++ compiler.
 highs = ["fluxome/highs"]
+# GLPK (GPL), linked from an installed copy; see fluxome's `glpk` feature.
+glpk = ["fluxome/glpk"]
 
 [lints]
 workspace = true

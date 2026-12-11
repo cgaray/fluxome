@@ -6,8 +6,11 @@ fluxome solves its LPs with a backend that you choose:
 |---|---|---|
 | `feasible` (default) | a pure-Rust simplex solver | always included |
 | `highs` | [HiGHS](https://highs.dev), through its C API | the `highs` cargo feature (needs cmake and a C++ compiler) |
+| `glpk` | [GLPK](https://www.gnu.org/software/glpk/), through its C API | the `glpk` cargo feature, with GLPK installed (Homebrew `glpk`, Debian `libglpk-dev`; or set `GLPK_LIB_DIR`) |
 
-Both give the same answers: the same optima, flux ranges, deletion results, statuses, and duals with the same signs. The test suite checks this on every run of CI.
+All three give the same answers: the same optima, flux ranges, deletion results and statuses, and duals that prove the optimum (with the same signs; a degenerate LP has several optimal duals, and solvers may pick different ones). The test suite checks this on every run of CI.
+
+**GLPK** is the solver cobrapy uses by default. It is GPL software, so it is never part of a default build: fluxome links to your installed GLPK only when built with the `glpk` feature, and such a build, if you pass it on, carries GLPK's GPL terms. GLPK is fast on the LPs of FVA and deletion scans, but its branch and bound can take very long on the larger MILPs (ROOM, iMAT, loopless FVA), as in cobrapy; use HiGHS or feasible for those.
 
 ## Choosing one
 
@@ -24,7 +27,7 @@ For the whole program:
 fluxome::solver::set_default_solver(Solver::Highs)?;
 ```
 
-On the command line, use `--solver highs` or set `FLUXOME_SOLVER=highs`. The CLI includes HiGHS when it is built with `cargo install fluxome-cli --features highs`.
+On the command line, use `--solver highs` or set `FLUXOME_SOLVER=highs`. The CLI includes HiGHS when it is built with `cargo install fluxome-cli --features highs`, and GLPK with `--features glpk` (both: `--features highs,glpk`).
 
 Asking for a solver that this build doesn't include is an error, not a silent fallback. `Solver::available()` lists the solvers that are included.
 

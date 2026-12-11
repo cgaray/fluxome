@@ -37,7 +37,7 @@ Options for every command:
 | `--minimize` | minimize the objective instead of maximizing it |
 | `--json` / `--tsv` | JSON, or tab-separated values |
 | `--color auto\|always\|never` | color in the terminal (`auto` also honors `NO_COLOR`) |
-| `--solver feasible\|highs` | the [LP solver](guide/solvers.md) (or `FLUXOME_SOLVER`); `highs` needs a build with `--features highs` |
+| `--solver feasible\|highs\|glpk` | the [LP solver](guide/solvers.md) (or `FLUXOME_SOLVER`); `highs` and `glpk` need a build with `--features highs` or `--features glpk` |
 
 Lists of ids can be separated by spaces or commas: `fluxome fva model.xml PGI PFK` and `fluxome fva model.xml PGI,PFK` are the same.
 

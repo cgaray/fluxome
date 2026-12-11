@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `Feasible` (default) | [`FeasibleLp`], the pure-Rust [feasible](https://github.com/cgaray/feasible) | always |
 //! | `Highs` | [HiGHS](https://highs.dev), through its C API | the `highs` cargo feature |
+//! | `Glpk` | [GLPK](https://www.gnu.org/software/glpk/), through its C API (GPL) | the `glpk` cargo feature, with GLPK installed |
 //!
 //! Pick one per analysis (`model.fva().solver(Solver::Highs)`), per problem
 //! ([`crate::FluxProblem::with_solver`]), or for the whole program
@@ -13,6 +14,8 @@
 //! [`crate::FluxProblem::with_backend`].
 
 mod feasible_lp;
+#[cfg(feature = "glpk")]
+mod glpk;
 #[cfg(feature = "highs")]
 mod highs;
 
@@ -23,6 +26,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 pub use feasible_lp::FeasibleLp;
+#[cfg(feature = "glpk")]
+pub use glpk::GlpkLp;
 #[cfg(feature = "highs")]
 pub use highs::HighsLp;
 
@@ -38,17 +43,20 @@ pub enum Solver {
     Feasible,
     /// HiGHS; needs fluxome's `highs` feature.
     Highs,
+    /// GLPK; needs fluxome's `glpk` feature and an installed GLPK.
+    Glpk,
 }
 
 impl Solver {
     /// Every solver, available or not.
-    pub const ALL: [Solver; 2] = [Solver::Feasible, Solver::Highs];
+    pub const ALL: [Solver; 3] = [Solver::Feasible, Solver::Highs, Solver::Glpk];
 
     /// Whether this build of fluxome includes the solver.
     pub fn is_available(self) -> bool {
         match self {
             Solver::Feasible => true,
             Solver::Highs => cfg!(feature = "highs"),
+            Solver::Glpk => cfg!(feature = "glpk"),
         }
     }
 
@@ -61,6 +69,7 @@ impl Solver {
         match self {
             Solver::Feasible => "feasible",
             Solver::Highs => "highs",
+            Solver::Glpk => "glpk",
         }
     }
 
@@ -70,6 +79,8 @@ impl Solver {
             Solver::Feasible => Ok(Box::new(FeasibleLp::new())),
             #[cfg(feature = "highs")]
             Solver::Highs => Ok(Box::new(HighsLp::new())),
+            #[cfg(feature = "glpk")]
+            Solver::Glpk => Ok(Box::new(GlpkLp::new())),
             #[allow(unreachable_patterns)]
             s => Err(Error::Solver(format!(
                 "solver {s} isn't in this build of fluxome (enable the cargo feature \"{}\")",

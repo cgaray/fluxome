@@ -22,7 +22,7 @@ maturin develop --release -m crates/fluxome-py/Cargo.toml   # build and install 
 
 `maturin build --release -m crates/fluxome-py/Cargo.toml` builds a wheel instead (in `target/wheels`), to install elsewhere with `pip install`. The wheel uses Python's stable ABI, so one wheel works on every Python from 3.9 on.
 
-fluxome needs no other Python package. numpy and pandas are optional: `to_numpy()` and `to_pandas()` import them when called. To build with the [HiGHS solver](guide/solvers.md), add `--features highs`.
+fluxome needs no other Python package. numpy and pandas are optional: `to_numpy()` and `to_pandas()` import them when called. To build with the [HiGHS or GLPK solvers](guide/solvers.md), add `--features python,highs` or `--features python,glpk` (the `python` feature has to be named too, since `--features` replaces the one `pyproject.toml` sets).
 
 ## A first analysis
 
