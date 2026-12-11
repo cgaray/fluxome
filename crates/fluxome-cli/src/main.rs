@@ -62,6 +62,15 @@ struct Input {
     /// Minimize the objective instead of maximizing it.
     #[arg(long)]
     minimize: bool,
+    /// Set reactions' bounds, e.g. `EX_o2_e=0:1000` (no oxygen uptake); an
+    /// empty side keeps the model's (`EX_glc__D_e=-5:`), and `inf` is
+    /// unbounded.
+    #[arg(long, value_name = "REACTION=LO:HI,...", value_delimiter = ',')]
+    bounds: Vec<String>,
+    /// Knock out genes or reactions, e.g. `b1779,PFL`: the reactions are
+    /// blocked, and so is every reaction whose rule fails without the genes.
+    #[arg(long, value_name = "GENE|REACTION,...", value_delimiter = ',')]
+    knockout: Vec<String>,
 }
 
 /// An expression file and how rules combine its values.
@@ -448,7 +457,7 @@ struct Out<W: Write> {
 }
 
 fn read(input: &Input, err: Style) -> Result<Model, Error> {
-    let (mut model, warnings) = fluxome::io::read_with_warnings(&input.model)?;
+    let (model, warnings) = fluxome::io::read_with_warnings(&input.model)?;
     const SHOWN: usize = 5;
     for w in warnings.iter().take(SHOWN) {
         eprintln!("{} {w}", err.yellow("warning:"));
@@ -456,6 +465,8 @@ fn read(input: &Input, err: Style) -> Result<Model, Error> {
     if warnings.len() > SHOWN {
         eprintln!("{} {} more warnings from reading the model", err.yellow("warning:"), warnings.len() - SHOWN);
     }
+    let mut model = with_bounds(model, &input.bounds)?;
+    model = without(model, &input.knockout)?;
     if let Some(spec) = &input.objective {
         let terms = spec
             .split(',')
@@ -470,6 +481,47 @@ fn read(input: &Input, err: Style) -> Result<Model, Error> {
         model.maximize = false;
     }
     Ok(model)
+}
+
+/// `model` with `--bounds` applied: `REACTION=LO:HI`, either side empty to
+/// keep the model's.
+fn with_bounds(mut model: Model, specs: &[String]) -> Result<Model, Error> {
+    let mut seen = std::collections::HashSet::new();
+    for spec in specs {
+        let bad = || Error::Model(format!("--bounds {spec:?}: expected REACTION=LO:HI, e.g. EX_o2_e=0:1000"));
+        let (id, range) = spec.split_once('=').ok_or_else(bad)?;
+        let (lo, hi) = range.split_once(':').ok_or_else(bad)?;
+        let j = model.require_reaction(id.trim())?;
+        if !seen.insert(j) {
+            return Err(Error::Model(format!("--bounds sets {:?} twice", id.trim())));
+        }
+        let r = &mut model.reactions[j];
+        let side = |s: &str, keep: f64| match s.trim() {
+            "" => Ok(keep),
+            s => s.parse::<f64>().ok().filter(|x| !x.is_nan()).ok_or_else(bad),
+        };
+        let (lo, hi) = (side(lo, r.lower_bound)?, side(hi, r.upper_bound)?);
+        if lo > hi || lo == f64::INFINITY || hi == f64::NEG_INFINITY {
+            return Err(Error::Model(format!("--bounds {spec:?}: no flux is at least {lo} and at most {hi}")));
+        }
+        (r.lower_bound, r.upper_bound) = (lo, hi);
+    }
+    Ok(model)
+}
+
+/// `model` with `--knockout` applied: each id is a gene or a reaction.
+fn without(model: Model, ids: &[String]) -> Result<Model, Error> {
+    let (mut genes, mut reactions) = (Vec::new(), Vec::new());
+    for id in ids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        match (model.gene_index(id), model.reaction_index(id)) {
+            (Some(_), Some(_)) => return Err(Error::Model(format!("--knockout {id:?} is both a gene and a reaction"))),
+            (Some(_), None) => genes.push(id),
+            (None, Some(_)) => reactions.push(id),
+            (None, None) => return Err(Error::Model(format!("--knockout: no gene or reaction {id:?}"))),
+        }
+    }
+    let model = if genes.is_empty() { model } else { model.without_genes(genes)? };
+    Ok(if reactions.is_empty() { model } else { model.without_reactions(reactions)? })
 }
 
 /// `maximize BIOMASS_Ecoli_core_w_GAM`, or the weighted sum.

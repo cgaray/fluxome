@@ -35,9 +35,19 @@ Options for every command:
 |---|---|
 | `--objective R1=c1,R2=c2` | replace the objective; a bare id means coefficient 1 |
 | `--minimize` | minimize the objective instead of maximizing it |
+| `--bounds R=LO:HI,...` | set reactions' bounds; an empty side keeps the model's, `inf` is unbounded: `--bounds EX_o2_e=0:` (no oxygen uptake) |
+| `--knockout ID,...` | knock out genes or reactions: `--knockout b1779,PFL`; a gene blocks every reaction whose rule fails without it |
 | `--json` / `--tsv` | JSON, or tab-separated values |
 | `--color auto\|always\|never` | color in the terminal (`auto` also honors `NO_COLOR`) |
 | `--solver feasible\|highs\|glpk` | the [LP solver](guide/solvers.md) (or `FLUXOME_SOLVER`); `highs` and `glpk` need a build with `--features highs` or `--features glpk` |
+
+They change the model before the command runs, so every analysis can start from another medium or a mutant:
+
+```console
+$ fluxome fba e_coli_core.xml --bounds EX_o2_e=0:              # anaerobic
+$ fluxome delete e_coli_core.xml --knockout PFL --lethal       # in a PFL mutant
+$ fluxome fva e_coli_core.xml --bounds EX_glc__D_e=-5:,EX_o2_e=-2:
+```
 
 Lists of ids can be separated by spaces or commas: `fluxome fva model.xml PGI PFK` and `fluxome fva model.xml PGI,PFK` are the same.
 
