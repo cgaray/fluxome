@@ -24,3 +24,6 @@ numpy = { version = "0.30", optional = true }
 [features]
 python = ["dep:pyo3", "dep:numpy"]
 highs = ["fluxome/highs"]
+
+[lints]
+workspace = true
