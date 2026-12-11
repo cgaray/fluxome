@@ -1,0 +1,74 @@
+name: Pages
+
+# Builds the browser playground (fluxome compiled to WebAssembly, in
+# playground/) and the book, and publishes them to GitHub Pages:
+# https://cgaray.github.io/fluxome/ and https://cgaray.github.io/fluxome/book/
+on:
+  push:
+    branches: [main]
+    paths:
+      - "playground/**"
+      - "book/**"
+      - "crates/fluxome/src/**"
+      - "crates/fluxome/examples/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fluxome
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: fluxome
+      # the ../feasible path dependency, as in ci.yml
+      - uses: actions/checkout@v7
+        with:
+          repository: cgaray/feasible
+          path: feasible
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "fluxome/playground/wasm -> target"
+      - run: cargo build --release --target wasm32-unknown-unknown --manifest-path playground/wasm/Cargo.toml
+      - name: Smoke test (e_coli_core in Node)
+        run: node playground/smoke.mjs playground/wasm/target/wasm32-unknown-unknown/release/fluxome_wasm.wasm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook
+      - name: Assemble the site
+        run: |
+          mkdir -p site
+          cp playground/site/* site/
+          cp playground/wasm/target/wasm32-unknown-unknown/release/fluxome_wasm.wasm site/
+          cp crates/fluxome/tests/data/e_coli_core.json site/
+          mdbook build book --dest-dir "$PWD/site/book" 2>&1 | tee build.log
+          ! grep -q ERROR build.log
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: fluxome/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

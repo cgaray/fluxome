@@ -36,6 +36,20 @@ pip install pytest numpy pandas && pytest crates/fluxome-py/tests
 
 The bindings are behind the crate's `python` feature, which maturin turns on (`pyproject.toml`). Without it the crate is empty, so `cargo test --workspace` needs neither Python nor PyO3. `crates/fluxome-py/bench/bench_cobra.py` times fluxome against cobrapy and checks that the answers agree; the results are in [Python](python.md).
 
+## The playground
+
+`playground/` is the [browser playground](https://cgaray.github.io/fluxome/): fluxome compiled to WebAssembly (`playground/wasm`, a JSON-in, JSON-out module) behind a static page (`playground/site`) that runs it in a Web Worker. To try it locally:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown --manifest-path playground/wasm/Cargo.toml
+node playground/smoke.mjs playground/wasm/target/wasm32-unknown-unknown/release/fluxome_wasm.wasm
+mkdir -p /tmp/site && cp playground/site/* crates/fluxome/tests/data/e_coli_core.json playground/wasm/target/wasm32-unknown-unknown/release/fluxome_wasm.wasm /tmp/site/
+python3 -m http.server -d /tmp/site
+```
+
+The `Pages` workflow builds it with the book on every change to `main` and publishes both to GitHub Pages.
+
 ## CI and releases
 
 `ci.yml` runs on pull requests, on pushes to `main` and weekly: the checks above, plus spelling, the HiGHS backend and the Python bindings.
