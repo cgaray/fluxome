@@ -1,5 +1,12 @@
 # fluxome
 
+[![CI](https://github.com/cgaray/fluxome/actions/workflows/ci.yml/badge.svg)](https://github.com/cgaray/fluxome/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/fluxome.svg)](https://crates.io/crates/fluxome)
+[![docs.rs](https://docs.rs/fluxome/badge.svg)](https://docs.rs/fluxome)
+[![PyPI](https://img.shields.io/pypi/v/fluxome.svg)](https://pypi.org/project/fluxome/)
+[![Release](https://img.shields.io/github/v/release/cgaray/fluxome)](https://github.com/cgaray/fluxome/releases)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/cgaray/fluxome/blob/main/LICENSE-MIT)
+
 Constraint-based metabolic modeling (FBA and friends) in Rust, with a command line and Python bindings. It reads SBML, COBRA JSON and COBRA Toolbox `.mat` models, gives the same answers as cobrapy, and is much faster: FVA of iML1515 in about 1 s (cobrapy: 54 s), and all 1.15 million gene pairs of iML1515 in about 34 s (cobrapy: about 2 hours). It solves its LPs with the pure-Rust [feasible](https://github.com/cgaray/feasible) solver, or optionally with HiGHS or GLPK.
 
 ```rust
