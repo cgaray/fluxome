@@ -8,7 +8,7 @@ fluxome::io::write_sbml(&model, "model.xml")?;
 fluxome::write(&model, "model.mat")?;                            // COBRA Toolbox
 ```
 
-`fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, `.xml` or `.sbml` for SBML, and `.mat` for COBRA Toolbox MATLAB files. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text. For MATLAB files, the bytes go to `io::mat::parse_with`, and `io::mat::to_bytes` gives them.
+`fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, `.xml` or `.sbml` for SBML, and `.mat` for COBRA Toolbox MATLAB files. A trailing `.gz` (BiGG's `iML1515.xml.gz`) means the file is gzipped, for reading and writing. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text. For MATLAB files, the bytes go to `io::mat::parse_with`, and `io::mat::to_bytes` gives them.
 
 ## COBRA JSON
 

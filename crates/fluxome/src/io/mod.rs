@@ -1,17 +1,23 @@
 //! Model files: COBRA JSON ([`json`]), SBML ([`sbml`]) and COBRA Toolbox
-//! MATLAB files ([`mat`]).
+//! MATLAB files ([`mat`]). [`read()`] and [`write()`] also take gzipped files,
+//! such as BiGG's `.xml.gz`, by a trailing `.gz`.
 
 pub mod json;
 pub mod mat;
 pub mod sbml;
 
+use std::io::{Read, Write};
 use std::path::Path;
+
+use flate2::Compression;
+use flate2::read::MultiGzDecoder;
+use flate2::write::GzEncoder;
 
 use crate::{Error, Model};
 
 /// Reads a model by file extension: `.json`, `.xml`/`.sbml` (SBML, with the
 /// default [`sbml::SbmlOptions`]) or `.mat` (COBRA Toolbox, with the default
-/// [`mat::MatOptions`]).
+/// [`mat::MatOptions`]), each optionally gzipped (`.xml.gz`).
 pub fn read(path: impl AsRef<Path>) -> Result<Model, Error> {
     read_with_warnings(path).map(|(model, _)| model)
 }
@@ -19,29 +25,42 @@ pub fn read(path: impl AsRef<Path>) -> Result<Model, Error> {
 /// Like [`read`], also returning the problems found reading the file.
 pub fn read_with_warnings(path: impl AsRef<Path>) -> Result<(Model, Vec<String>), Error> {
     let path = path.as_ref();
-    let text = || std::fs::read_to_string(path).map_err(|e| Error::io(path, e));
-    match extension(path).as_str() {
-        "json" => Ok((json::parse(&text()?)?, Vec::new())),
-        "xml" | "sbml" => sbml::parse_with(&text()?, &sbml::SbmlOptions::default()).map(|r| (r.model, r.warnings)),
-        "mat" => {
-            let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-            mat::parse_with(&bytes, &mat::MatOptions::default()).map(|r| (r.model, r.warnings))
-        }
-        ext => Err(Error::Model(format!("unknown model file type {ext:?}"))),
+    let (format, gzipped) = format(path)?;
+    let mut bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+    if gzipped {
+        let mut out = Vec::new();
+        MultiGzDecoder::new(bytes.as_slice()).read_to_end(&mut out).map_err(|e| Error::io(path, e))?;
+        bytes = out;
+    }
+    if let Format::Mat = format {
+        return mat::parse_with(&bytes, &mat::MatOptions::default()).map(|r| (r.model, r.warnings));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| Error::Model(format!("{} is not UTF-8 text", path.display())))?;
+    match format {
+        Format::Json => Ok((json::parse(&text)?, Vec::new())),
+        Format::Sbml => sbml::parse_with(&text, &sbml::SbmlOptions::default()).map(|r| (r.model, r.warnings)),
+        Format::Mat => unreachable!("read above"),
     }
 }
 
 /// Writes a model by file extension: `.json` (COBRA JSON), `.xml`/`.sbml`
 /// (SBML Level 3 with fbc, see [`sbml::to_string`]) or `.mat` (a compressed
-/// COBRA Toolbox MAT-file, see [`mat::to_bytes`]).
+/// COBRA Toolbox MAT-file, see [`mat::to_bytes`]); a trailing `.gz` gzips it.
 pub fn write(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
-    match extension(path).as_str() {
-        "json" => write_json(model, path),
-        "xml" | "sbml" => write_sbml(model, path),
-        "mat" => write_mat(model, path),
-        ext => Err(Error::Model(format!("unknown model file type {ext:?}"))),
-    }
+    let (format, gzipped) = format(path)?;
+    let bytes = match format {
+        Format::Json => json::to_string(model)?.into_bytes(),
+        Format::Sbml => sbml::to_string(model)?.into_bytes(),
+        Format::Mat => mat::to_bytes(model)?,
+    };
+    let bytes = if gzipped {
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(&bytes).and_then(|()| gz.finish()).map_err(|e| Error::io(path, e))?
+    } else {
+        bytes
+    };
+    std::fs::write(path, bytes).map_err(|e| Error::io(path, e))
 }
 
 /// Writes a model as COBRA JSON.
@@ -62,6 +81,25 @@ pub fn write_mat(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     std::fs::write(path, mat::to_bytes(model)?).map_err(|e| Error::io(path, e))
 }
 
-fn extension(path: &Path) -> String {
-    path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
+enum Format {
+    Json,
+    Sbml,
+    Mat,
+}
+
+/// The format by extension, and whether the file is gzipped (`.json.gz`).
+fn format(path: &Path) -> Result<(Format, bool), Error> {
+    let extension = |p: &Path| p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let mut ext = extension(path);
+    let gzipped = ext == "gz";
+    if gzipped {
+        ext = extension(Path::new(path.file_stem().unwrap_or_default()));
+    }
+    let format = match ext.as_str() {
+        "json" => Format::Json,
+        "xml" | "sbml" => Format::Sbml,
+        "mat" => Format::Mat,
+        ext => return Err(Error::Model(format!("unknown model file type {ext:?}"))),
+    };
+    Ok((format, gzipped))
 }

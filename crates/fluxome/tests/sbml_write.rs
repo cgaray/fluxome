@@ -207,3 +207,20 @@ fn notes_round_trip() {
     assert_eq!(notes["original_bigg_ids"], Note::List(vec!["PGK".into(), "PGK_1".into()]));
     assert!(!notes.contains_key("SUBSYSTEM"));
 }
+
+#[test]
+fn gzipped_files_by_trailing_gz() {
+    // BiGG serves .xml.gz; a trailing .gz is gzip around any format (#10)
+    let m = ecoli("json");
+    let z = m.fba().unwrap().objective;
+    for name in ["m.xml.gz", "m.json.gz", "m.mat.gz", "m.SBML.GZ"] {
+        let t = Temp::new(name);
+        fluxome::write(&m, &t.0).unwrap();
+        assert_eq!(std::fs::read(&t.0).unwrap()[..2], [0x1f, 0x8b], "{name} is gzipped");
+        let back = fluxome::read(&t.0).unwrap();
+        assert_eq!(back.reaction_ids().iter().collect::<Vec<_>>(), m.reaction_ids().iter().collect::<Vec<_>>(), "{name}");
+        assert!((back.fba().unwrap().objective - z).abs() < 1e-9, "{name}");
+    }
+    let t = Temp::new("m.gz");
+    assert!(fluxome::write(&m, &t.0).unwrap_err().to_string().contains("unknown model file type"));
+}

@@ -2,7 +2,7 @@
 
 Constraint-based metabolic modeling in Rust, with a command line and Python bindings. It's fast: FVA of iML1515 in about 1 s (cobrapy: 54 s), every gene pair of iML1515 (1.15 million) in about 34 s (cobrapy: about 2 hours), and the same answers. It runs on the pure-Rust [feasible](https://github.com/cgaray/feasible) LP/MILP solver, or optionally HiGHS. 
 
-- **Models:** read and write SBML (L2 COBRA, L3 fbc v1–v3, groups), COBRA JSON and COBRA Toolbox `.mat`. Build models from reaction equations. Gene rules, extra linear constraints.
+- **Models:** read and write SBML (L2 COBRA, L3 fbc v1–v3, groups), COBRA JSON and COBRA Toolbox `.mat`, gzipped or not. Build models from reaction equations. Gene rules, extra linear constraints.
 - **Analyses:**
   - FBA, pFBA, FVA, loop removal, exchange summaries, flux sampling (OptGP);
   - single and double gene/reaction deletions with FBA, linear MOMA or ROOM;
