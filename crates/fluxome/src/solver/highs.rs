@@ -4,6 +4,9 @@
 //! objective and running again hot-starts. The LP is mirrored on the Rust
 //! side, along with the last basis, so that a clone can rebuild an instance
 //! without touching the original's.
+//!
+//! The only unsafe code in fluxome: calls into the HiGHS C library.
+#![allow(unsafe_code)]
 
 use std::any::Any;
 use std::ffi::{CString, c_void};
@@ -37,8 +40,9 @@ pub struct HighsLp {
     mirror: Mirror,
 }
 
-// SAFETY: a HiGHS instance has no thread affinity; `&self` methods only read
-// the Rust-side mirror, and every call into HiGHS goes through `&mut self`.
+// SAFETY: a HiGHS instance has no thread affinity. `&self` methods read the
+// Rust-side mirror; the one that reads HiGHS (`has_feasible_solution`) is
+// called only from `solve`, under `&mut self`.
 unsafe impl Send for HighsLp {}
 unsafe impl Sync for HighsLp {}
 

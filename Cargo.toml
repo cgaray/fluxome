@@ -17,3 +17,8 @@ repository = "https://github.com/cgaray/fluxome"
 fluxome = { path = "crates/fluxome", version = "0.1.0" }
 # the solver: the local checkout of cgaray/feasible next to this repository
 feasible = { path = "../feasible", version = "0.5" }
+
+# Unsafe code is refused everywhere but the HiGHS C bridge
+# (crates/fluxome/src/solver/highs.rs), which allows it for itself.
+[workspace.lints.rust]
+unsafe_code = "deny"
