@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "fluxome"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "feasible",
  "flate2",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "fluxome-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "fluxome-py"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fluxome",
  "numpy",
