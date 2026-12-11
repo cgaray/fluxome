@@ -436,7 +436,7 @@ fn read_expression(m: &Model, e: &ExpressionInput, err: Style) -> Result<(Expres
     let expr = Expression::read(&e.expression)?;
     let c = expr.coverage(m);
     if c.matched == 0 {
-        eprintln!("{} no gene in {} is in the model", err.yellow("warning:"), e.expression.display());
+        eprintln!("{} no gene of the model has a value in {}", err.yellow("warning:"), e.expression.display());
     }
     Ok((expr, c))
 }

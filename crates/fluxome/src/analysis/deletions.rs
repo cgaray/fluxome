@@ -117,6 +117,10 @@ impl<'a> Deletions<'a> {
             items.iter().map(|&x| vec![x]).collect()
         };
 
+        // without an objective every deletion keeps the optimum, 0
+        if m.reactions.iter().all(|r| r.objective_coefficient == 0.0) {
+            return Err(Error::Model("the model has no objective to compare deletions by".into()));
+        }
         let mut p = problem_for(m, self.solver)?;
         let wild_type = p.optimize()?;
         // a deletion that only removes reactions without flux in some
