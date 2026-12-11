@@ -927,3 +927,20 @@ def test_steadycom(model):
     r = fluxome.steadycom({"a": model, "b": model.copy()})
     assert math.isclose(r["growth"], GROWTH, abs_tol=1e-5)
     assert math.isclose(sum(r["abundances"].values()), 1.0, abs_tol=1e-6)
+
+
+def test_add_reaction_uses_bracketed_ids(tmp_path):
+    """COBRA Toolbox and RAVEN models name metabolites `x[c]`: an equation
+    naming one uses it rather than adding a disconnected `x_c` (#47)."""
+    (tmp_path / "m.json").write_text(
+        '{"id": "m", "genes": [], "compartments": {"c": "cytosol"},'
+        ' "metabolites": [{"id": "x[c]", "compartment": "c"}],'
+        ' "reactions": [{"id": "in", "metabolites": {"x[c]": 1}, "lower_bound": 0, "upper_bound": 3}]}'
+    )
+    m = fluxome.read(tmp_path / "m.json")
+    r = m.add_reaction("DM_x", "x[c] ->", bounds=(0, 1000))
+    assert r.metabolites == {"x[c]": -1.0}
+    m.objective = "DM_x"
+    assert m.fba().objective == pytest.approx(3.0)
+    # no metabolite with that id: the BiGG reading, y[c] is y_c
+    assert m.add_reaction("DM_y", "y[c] ->").metabolites == {"y_c": -1.0}

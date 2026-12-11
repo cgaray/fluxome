@@ -4,6 +4,15 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
+## Unreleased
+
+### Fixed
+
+- An equation naming `x[c]` in a model whose metabolite ids contain
+  brackets (COBRA Toolbox and RAVEN exports, e.g. iEK1011_2.0) uses that
+  metabolite instead of adding a disconnected `x_c`, in `Model::reaction`
+  and Python's `add_reaction` (#47).
+
 ## 0.2.0 - 2026-12-11
 
 ### Breaking

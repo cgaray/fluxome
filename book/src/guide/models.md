@@ -55,7 +55,7 @@ The equation syntax:
 
 - **Terms** are joined by ` + ` (with spaces) and may start with a coefficient: `2 h2o`. A metabolite that appears on both sides nets out.
 - **Empty sides** are fine: `-> glc__D_e` takes up glucose, and `biomass ->` removes biomass.
-- **New metabolites** are added. Write `glc__D[e]` for metabolite `glc__D_e` in compartment `e`; that is the BiGG convention, and the compartment is created if needed. A plain id such as `atp_c` gets its compartment from the suffix if the model has a compartment `c`.
+- **New metabolites** are added. Write `glc__D[e]` for metabolite `glc__D_e` in compartment `e`; that is the BiGG convention, and the compartment is created if needed. If the model already has a metabolite with the id `glc__D[e]`, as COBRA Toolbox and RAVEN models do, that metabolite is used instead. A plain id such as `atp_c` gets its compartment from the suffix if the model has a compartment `c`.
 
 The handle (`ReactionMut`) chains:
 
