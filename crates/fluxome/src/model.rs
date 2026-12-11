@@ -228,6 +228,10 @@ impl Model {
             return Err(Error::Model(format!("duplicate reaction {:?}", reaction.id)));
         }
         check_bounds("reaction", &reaction.id, reaction.lower_bound, reaction.upper_bound)?;
+        check_finite("reaction", &reaction.id, "objective coefficient", reaction.objective_coefficient)?;
+        for &(_, c) in &reaction.metabolites {
+            check_finite("reaction", &reaction.id, "stoichiometric coefficient", c)?;
+        }
         if let Some(&(m, _)) = reaction.metabolites.iter().find(|(m, _)| *m >= self.metabolites.len()) {
             return Err(Error::Model(format!(
                 "reaction {:?} refers to metabolite index {m}, model has {}",
@@ -305,6 +309,9 @@ impl Model {
             )));
         }
         check_bounds("constraint", &constraint.id, constraint.lower_bound, constraint.upper_bound)?;
+        for &(_, c) in &constraint.reactions {
+            check_finite("constraint", &constraint.id, "coefficient", c)?;
+        }
         constraint.reactions = normalize(constraint.reactions);
         let k = self.constraint_ids.push(&constraint.id).unwrap();
         self.constraints.push(constraint);
@@ -346,8 +353,14 @@ impl Model {
 
     /// Replaces the objective with `(reaction, coefficient)` terms.
     pub fn set_objective<K: Key>(&mut self, terms: impl IntoIterator<Item = (K, f64)>, maximize: bool) -> Result<(), Error> {
-        let terms: Vec<(usize, f64)> =
-            terms.into_iter().map(|(r, c)| Ok((self.require_reaction(r)?, c))).collect::<Result<_, Error>>()?;
+        let terms: Vec<(usize, f64)> = terms
+            .into_iter()
+            .map(|(r, c)| {
+                let j = self.require_reaction(r)?;
+                check_finite("reaction", &self.reactions[j].id, "objective coefficient", c)?;
+                Ok((j, c))
+            })
+            .collect::<Result<_, Error>>()?;
         for r in &mut self.reactions {
             r.objective_coefficient = 0.0;
         }
@@ -390,6 +403,14 @@ impl Model {
             .map(|(j, _)| j)
             .collect()
     }
+}
+
+/// A coefficient the LP can hold: not NaN or infinite.
+pub(crate) fn check_finite(kind: &str, id: &str, what: &str, x: f64) -> Result<(), Error> {
+    if !x.is_finite() {
+        return Err(Error::Model(format!("{kind} {id:?} has {what} {x}")));
+    }
+    Ok(())
 }
 
 pub(crate) fn check_bounds(kind: &str, id: &str, lower: f64, upper: f64) -> Result<(), Error> {

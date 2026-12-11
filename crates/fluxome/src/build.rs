@@ -12,7 +12,7 @@
 use feasible::IntoBounds;
 
 use crate::ids::Key;
-use crate::model::check_bounds;
+use crate::model::{check_bounds, check_finite};
 use crate::{Compartment, Error, Metabolite, Model, Reaction};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -217,8 +217,16 @@ impl ReactionMut<'_> {
 
     /// Sets the reaction's objective coefficient (the rest of the objective
     /// is kept).
+    ///
+    /// # Panics
+    ///
+    /// If the coefficient is NaN or infinite.
     pub fn objective(mut self, coefficient: f64) -> Self {
-        self.reaction().objective_coefficient = coefficient;
+        let r = self.reaction();
+        if let Err(e) = check_finite("reaction", &r.id, "objective coefficient", coefficient) {
+            panic!("{e}");
+        }
+        r.objective_coefficient = coefficient;
         self
     }
 

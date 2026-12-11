@@ -172,6 +172,20 @@ def test_fba_after_replacing_a_reaction_reports_the_new_id():
     assert s["secrete"] == pytest.approx(10)
 
 
+def test_objective_coefficients_must_be_finite(model):
+    # a NaN or infinite coefficient is refused, not a panic at solve time (#6)
+    n = len(model.reactions)
+    for bad in (math.nan, math.inf):
+        with pytest.raises(ValueError, match="objective coefficient"):
+            model.reactions["PGK"].objective_coefficient = bad
+        with pytest.raises(ValueError, match="objective coefficient"):
+            model.objective = {"PGK": bad}
+        with pytest.raises(ValueError, match="objective coefficient"):
+            model.add_reaction("new", "a -> b", objective=bad)
+    assert len(model.reactions) == n
+    assert model.fba().objective == pytest.approx(0.873922, abs=1e-6)
+
+
 def test_objective(model):
     model.objective = "ATPM"
     assert model.objective == {"ATPM": 1.0}
