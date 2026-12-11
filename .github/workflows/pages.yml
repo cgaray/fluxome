@@ -26,24 +26,14 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: fluxome
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: fluxome
-      # the ../feasible path dependency, as in ci.yml
-      - uses: actions/checkout@v7
-        with:
-          repository: cgaray/feasible
-          path: feasible
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "fluxome/playground/wasm -> target"
+          workspaces: "playground/wasm -> target"
       - run: cargo build --release --target wasm32-unknown-unknown --manifest-path playground/wasm/Cargo.toml
       - name: Smoke test (e_coli_core in Node)
         run: node playground/smoke.mjs playground/wasm/target/wasm32-unknown-unknown/release/fluxome_wasm.wasm
@@ -61,7 +51,7 @@ jobs:
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: fluxome/site
+          path: site
 
   deploy:
     needs: build

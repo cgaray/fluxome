@@ -5,7 +5,6 @@ name: Release
 # the `fluxome` command line for the same platforms, attached to a GitHub
 # release with a Homebrew formula that goes to cgaray/homebrew-tap
 # (`brew install cgaray/tap/fluxome`).
-# Everything builds against feasible from crates.io (scripts/release-prep.sh).
 #
 # Setup, once:
 # - PyPI: a trusted publisher for this repository, workflow release.yml,

@@ -32,25 +32,19 @@ jobs:
         target: [json, sbml, mat, text]
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: fluxome
-      - uses: actions/checkout@v7
-        with:
-          repository: cgaray/feasible
-          path: feasible
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "fluxome/fuzz -> target"
+          workspaces: "fuzz -> target"
       - uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-fuzz
           key: cargo-fuzz-${{ runner.os }}-v1
       - run: cargo fuzz --version >/dev/null 2>&1 || cargo install cargo-fuzz --locked
-      - run: fluxome/fuzz/run.sh ${{ matrix.target }} ${{ inputs.seconds || '300' }}
+      - run: fuzz/run.sh ${{ matrix.target }} ${{ inputs.seconds || '300' }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: fuzz-artifacts-${{ matrix.target }}
-          path: fluxome/fuzz/artifacts/${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
