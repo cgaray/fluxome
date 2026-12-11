@@ -123,6 +123,11 @@ impl Room<'_> {
     }
 
     pub fn run(self) -> Result<Solution, Error> {
+        for (name, x) in [("delta", self.delta), ("epsilon", self.epsilon)] {
+            if !(x >= 0.0 && x.is_finite()) {
+                return Err(Error::Model(format!("ROOM {name} {x} must be a non-negative number")));
+            }
+        }
         let reference = reference_fluxes(self.model, self.reference)?;
         let mut p = room_problem(self.model, &reference, self.delta, self.epsilon, self.linear, self.solver)?;
         let sol = solve_near(self.model, &mut p)?;

@@ -175,6 +175,9 @@ impl PhasePlane<'_> {
     pub fn run(self) -> Result<PhasePlaneResult, Error> {
         let model = self.model;
         let x = self.x?;
+        if x[0] == x[1] {
+            return Err(Error::Model(format!("a phase plane needs two reactions, not {:?} twice", model.reactions[x[0]].id)));
+        }
         let mut p = problem_for(model, self.solver)?;
         let objective = p.objective();
         if objective.is_empty() {

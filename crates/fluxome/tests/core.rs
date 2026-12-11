@@ -348,3 +348,34 @@ fn pair_deletions_match_brute_force() {
         }
     }
 }
+
+#[test]
+fn bad_arguments_are_errors() {
+    // #11: each of these used to succeed with a meaningless result
+    let mut m = ecoli("json");
+    let n = m.num_metabolites();
+    // a failing Model::reaction adds nothing
+    assert!(m.reaction("PGK", "new_a + new_b -> new_c").is_err());
+    assert_eq!(m.num_metabolites(), n);
+    let wt = m.pfba().run().unwrap();
+    for delta in [-1.0, f64::NAN] {
+        assert!(m.room(&wt).delta(delta).linear().run().unwrap_err().to_string().contains("delta"));
+    }
+    let glc = "EX_glc__D_e";
+    for c in [f64::NAN, f64::INFINITY, -1.0] {
+        assert!(m.dfba().metabolite(glc, c).run().is_err(), "{c}");
+    }
+    assert!(m.dfba().metabolite(glc, 10.0).until(f64::INFINITY).run().is_err());
+    assert!(m.dfba().metabolite(glc, 10.0).uptake(glc, 10.0, 0.0).run().unwrap_err().to_string().contains("Km"));
+    assert!(m.phase_plane(glc, glc).run().unwrap_err().to_string().contains("twice"));
+}
+
+#[test]
+fn mat_text_beyond_ascii() {
+    // non-ASCII text is written as UTF-8, which scipy (cobrapy) decodes (#11)
+    let mut m = ecoli("json");
+    let j = m.require_reaction("PGK").unwrap();
+    m.reactions[j].name = "α-kinase ü ✓".into();
+    let back = io::mat::parse_with(&io::mat::to_bytes(&m).unwrap(), &Default::default()).unwrap().model;
+    assert_eq!(back.reactions[j].name, "α-kinase ü ✓");
+}

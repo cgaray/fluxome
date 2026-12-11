@@ -95,6 +95,14 @@ impl Op {
 }
 
 /// `max`, `p95` (a percentile) or a number.
+/// A finite number: clap would take "nan" and "inf" as f64.
+fn number(s: &str) -> Result<f64, String> {
+    match s.trim().parse::<f64>() {
+        Ok(x) if x.is_finite() => Ok(x),
+        _ => Err(format!("{s:?} is not a finite number")),
+    }
+}
+
 fn parse_normalize(s: &str) -> Result<Normalize, String> {
     let bad = || format!("{s:?} is not `max`, a percentile such as `p95`, or a number");
     if s == "max" {
@@ -136,7 +144,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// Fraction of the optimum to keep.
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(value_parser = number, long, default_value_t = 1.0)]
         fraction: f64,
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
@@ -155,7 +163,7 @@ enum Command {
         /// Reactions to analyze (default: all).
         reactions: Vec<String>,
         /// Fraction of the optimum to keep (0: the whole feasible space).
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(value_parser = number, long, default_value_t = 1.0)]
         fraction: f64,
         /// Ranges over loopless flux distributions only (exact; may solve MILPs).
         #[arg(long)]
@@ -174,7 +182,7 @@ enum Command {
         #[arg(long)]
         pairs: bool,
         /// A deletion is lethal below this fraction of the wild type's objective.
-        #[arg(long, default_value_t = 0.01)]
+        #[arg(value_parser = number, long, default_value_t = 0.01)]
         threshold: f64,
         /// List only lethal deletions.
         #[arg(long)]
@@ -200,7 +208,7 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         seed: u64,
         /// Keep the objective within this fraction of its optimum (default: unconstrained).
-        #[arg(long)]
+        #[arg(value_parser = number, long)]
         fraction: Option<f64>,
     },
     /// Production envelope: a target flux's range along the objective or other fluxes.
@@ -233,7 +241,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// The least objective value (growth rate) the medium must allow.
-        #[arg(long, default_value_t = 0.1)]
+        #[arg(value_parser = number, long, default_value_t = 0.1)]
         growth: f64,
         /// Minimize the number of uptakes instead of the total uptake (a MILP).
         #[arg(long)]
@@ -264,7 +272,7 @@ enum Command {
         /// The database of candidate reactions (any model file).
         universal: PathBuf,
         /// Objective value to reach (default: 1% of what the whole database allows).
-        #[arg(long)]
+        #[arg(value_parser = number, long)]
         growth: Option<f64>,
         /// Number of alternative solutions.
         #[arg(long, default_value_t = 1)]
@@ -283,7 +291,7 @@ enum Command {
         #[arg(short = 'k', long, default_value_t = 1)]
         knockouts: usize,
         /// The least growth the mutant must keep.
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(value_parser = number, long, default_value_t = 0.0)]
         min_growth: f64,
         /// Reactions that may be knocked out (default: non-essential internal reactions with gene rules).
         #[arg(long, value_delimiter = ',')]
@@ -323,7 +331,7 @@ enum Command {
         #[command(flatten)]
         input: Input,
         /// Initial biomass (gDW/L).
-        #[arg(long, default_value_t = 0.01)]
+        #[arg(value_parser = number, long, default_value_t = 0.01)]
         biomass: f64,
         /// A tracked metabolite by its exchange and initial concentration (mmol/L), e.g. `EX_glc__D_e=15`.
         #[arg(long = "metabolite", value_name = "EXCHANGE=MM", required = true)]
@@ -332,10 +340,10 @@ enum Command {
         #[arg(long = "uptake", value_name = "EXCHANGE=VMAX:KM")]
         uptakes: Vec<String>,
         /// Time step (h).
-        #[arg(long, default_value_t = 0.1)]
+        #[arg(value_parser = number, long, default_value_t = 0.1)]
         step: f64,
         /// End time (h).
-        #[arg(long, default_value_t = 10.0)]
+        #[arg(value_parser = number, long, default_value_t = 10.0)]
         until: f64,
     },
     /// E-Flux: bounds scaled by expression, relative to the most expressed reaction.
@@ -361,10 +369,10 @@ enum Command {
         #[command(flatten)]
         expression: ExpressionInput,
         /// Reactions expressed below this are penalized (default: the median reaction value).
-        #[arg(long)]
+        #[arg(value_parser = number, long)]
         threshold: Option<f64>,
         /// Fraction of the optimum to keep.
-        #[arg(long, default_value_t = 0.9)]
+        #[arg(value_parser = number, long, default_value_t = 0.9)]
         fraction: f64,
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
@@ -377,19 +385,19 @@ enum Command {
         #[command(flatten)]
         expression: ExpressionInput,
         /// Reactions expressed at most this should carry no flux (default: the 25th percentile).
-        #[arg(long)]
+        #[arg(value_parser = number, long)]
         low: Option<f64>,
         /// Reactions expressed at least this should carry flux (default: the 75th percentile).
-        #[arg(long)]
+        #[arg(value_parser = number, long)]
         high: Option<f64>,
         /// The least flux of an active reaction.
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(value_parser = number, long, default_value_t = 1.0)]
         epsilon: f64,
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
         all: bool,
         /// Stop after this many seconds and report the best solution found.
-        #[arg(long, value_name = "SECONDS")]
+        #[arg(value_parser = number, long, value_name = "SECONDS")]
         time_limit: Option<f64>,
     },
     /// Write the model as COBRA JSON, SBML or a MATLAB file, by the output extension.
@@ -1454,8 +1462,14 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
         Command::Convert { input, out: path } => {
             let m = read(input, err)?;
             fluxome::io::write(&m, path)?;
-            if out.format == Format::Pretty {
-                writeln!(out.w, "wrote {}", path.display())?;
+            match out.format {
+                Format::Json => writeln!(
+                    out.w,
+                    "{}",
+                    json!({"wrote": path, "reactions": m.num_reactions(), "metabolites": m.num_metabolites(), "genes": m.genes.len()})
+                )?,
+                Format::Pretty => writeln!(out.w, "wrote {}", path.display())?,
+                Format::Tsv => {}
             }
         }
     }

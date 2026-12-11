@@ -973,6 +973,22 @@ fn size(len: usize) -> Result<u32, Error> {
     u32::try_from(len).map_err(|_| mat_error("the model is too large for a MAT-file element"))
 }
 
+/// The number of characters MATLAB sees in `s`.
+fn text_len(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.chars().count() }
+}
+
+/// Text as UTF-16 (miUINT16), MATLAB's own form; text with non-ASCII
+/// characters as miUTF8, which scipy decodes right (it reads miUINT16 with
+/// the system codec, and so mangles UTF-16 beyond ASCII).
+fn text_element(out: &mut Vec<u8>, s: &str) -> Result<(), Error> {
+    if s.is_ascii() {
+        element(out, MI_UINT16, &le_bytes(s.encode_utf16(), u16::to_le_bytes))
+    } else {
+        element(out, MI_UTF8, s.as_bytes())
+    }
+}
+
 fn element(out: &mut Vec<u8>, ty: u32, data: &[u8]) -> Result<(), Error> {
     out.extend(ty.to_le_bytes());
     out.extend(size(data.len())?.to_le_bytes());
@@ -993,7 +1009,6 @@ fn matrix(out: &mut Vec<u8>, name: &str, value: &Out) -> Result<(), Error> {
         element(body, MI_INT32, &le_bytes([size(dims[0])? as i32, size(dims[1])? as i32], i32::to_le_bytes))?;
         element(body, MI_INT8, name.as_bytes())
     };
-    let chars = |s: &str| le_bytes(s.encode_utf16(), u16::to_le_bytes);
     match value {
         Out::Numbers(x) => {
             head(&mut body, DOUBLE, 0, [x.len(), 1])?;
@@ -1004,13 +1019,13 @@ fn matrix(out: &mut Vec<u8>, name: &str, value: &Out) -> Result<(), Error> {
             element(&mut body, MI_INT32, &le_bytes(x.iter().copied(), i32::to_le_bytes))?;
         }
         Out::Text(s) => {
-            let units = s.encode_utf16().count();
-            head(&mut body, CHAR, 0, if units == 0 { [0, 0] } else { [1, units] })?;
-            element(&mut body, MI_UINT16, &chars(s))?;
+            let n = text_len(s);
+            head(&mut body, CHAR, 0, if n == 0 { [0, 0] } else { [1, n] })?;
+            text_element(&mut body, s)?;
         }
         Out::CharColumn(s) => {
-            head(&mut body, CHAR, 0, [s.encode_utf16().count(), 1])?;
-            element(&mut body, MI_UINT16, &chars(s))?;
+            head(&mut body, CHAR, 0, [text_len(s), 1])?;
+            text_element(&mut body, s)?;
         }
         Out::Cell(items) => {
             head(&mut body, CELL, 0, [items.len(), 1])?;
