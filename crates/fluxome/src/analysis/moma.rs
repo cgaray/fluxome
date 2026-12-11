@@ -45,6 +45,30 @@ impl Model {
         Ok(m)
     }
 
+    /// A copy of the model with these genes and reactions knocked out:
+    /// each id names a gene (see [`Model::without_genes`]) or a reaction
+    /// (see [`Model::without_reactions`]). An id that names both is an
+    /// error.
+    pub fn without<S: AsRef<str>>(&self, ids: impl IntoIterator<Item = S>) -> Result<Model, Error> {
+        let (mut genes, mut reactions) = (Vec::new(), Vec::new());
+        for id in ids {
+            let id = id.as_ref();
+            match (self.require_gene(id), self.require_reaction(id)) {
+                (Ok(_), Ok(_)) => return Err(Error::Model(format!("{id:?} is both a gene and a reaction"))),
+                (Ok(g), Err(_)) => genes.push(g),
+                (Err(_), Ok(j)) => reactions.push(j),
+                (Err(a), Err(b)) => {
+                    let suggestion = [a, b].into_iter().find_map(|e| match e {
+                        Error::NotFound { suggestion, .. } => suggestion,
+                        _ => None,
+                    });
+                    return Err(Error::NotFound { kind: "gene or reaction", id: id.to_string(), suggestion });
+                }
+            }
+        }
+        self.without_genes(genes)?.without_reactions(reactions)
+    }
+
     /// Linear MOMA: the fluxes closest to `reference` (usually the wild
     /// type's pFBA solution) in the 1-norm, `min sum |v - w|`. Assumes that
     /// a mutant first stays as close as it can to the wild type's

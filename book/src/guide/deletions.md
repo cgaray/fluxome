@@ -137,7 +137,7 @@ let room = mutant.room(&wild_type).delta(0.05).run()?;
 println!("growth: FBA {:.4}, MOMA {:.4}, ROOM {:.4}", mutant.fba()?.objective, moma.objective, room.objective);
 ```
 
-`without_genes` and `without_reactions` give a copy of the model with the deleted reactions blocked. The `objective` of a MOMA or ROOM solution is the model's objective at the predicted fluxes, as for pFBA.
+`without_genes` and `without_reactions` give a copy of the model with the deleted reactions blocked. `without` takes genes and reactions together, as the CLI's `--knockout` does: `model.without(["b1779", "PFL"])`. The `objective` of a MOMA or ROOM solution is the model's objective at the predicted fluxes, as for pFBA.
 
 Deletion scans take either method:
 

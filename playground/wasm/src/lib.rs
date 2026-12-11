@@ -113,7 +113,7 @@ fn read_model(buf: &[u8]) -> Result<Model, String> {
 fn describe(m: &Model) -> Value {
     let reactions: Vec<Value> = (0..m.num_reactions())
         .map(|j| {
-            let r = &m.reactions[j];
+            let r = &m.reactions()[j];
             json!({
                 "id": r.id, "name": r.name, "equation": m.equation(j).unwrap_or_default(),
                 "lower": finite(r.lower_bound), "upper": finite(r.upper_bound),
@@ -150,15 +150,7 @@ fn edited(request: &Value) -> Result<Model, String> {
             let (Some(lower), Some(upper)) = (lower, upper) else {
                 return Err(format!("{id}: bounds must be numbers"));
             };
-            // feasible panics on these, so they never reach it
-            if lower == f64::INFINITY || upper == f64::NEG_INFINITY {
-                return Err(format!("{id}: a flux can't be at least +inf or at most -inf"));
-            }
-            if lower > upper {
-                return Err(format!("{id}: lower bound {lower} above upper bound {upper}"));
-            }
-            m.reactions[j].lower_bound = lower;
-            m.reactions[j].upper_bound = upper;
+            m.set_bounds(j, (lower, upper)).map_err(|e| e.to_string())?;
         }
     }
     let ids = |key: &str| -> Vec<String> {

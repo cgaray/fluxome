@@ -24,7 +24,7 @@ fn member(reactions: &[(&str, &str)], biomass: &str) -> Model {
     for (id, eq) in reactions {
         m.reaction(id, eq).unwrap();
     }
-    for met in &mut m.metabolites {
+    for met in m.metabolites_mut().iter_mut() {
         met.compartment = if met.id.ends_with("_e") { "e".into() } else { "c".into() };
     }
     m.maximize(biomass).unwrap();
@@ -60,7 +60,7 @@ fn obligate_cross_feeding() {
     );
     let mut c = Community::new([("A", &a), ("B", &b)]).unwrap();
     // only s in the medium, at most 10
-    for r in &mut c.model_mut().reactions {
+    for r in c.model_mut().reactions_mut().iter_mut() {
         match r.id.as_str() {
             "EX_s_e" => (r.lower_bound, r.upper_bound) = (-10.0, 0.0),
             "EX_a_e" | "EX_b_e" => (r.lower_bound, r.upper_bound) = (0.0, 1000.0),
@@ -70,7 +70,7 @@ fn obligate_cross_feeding() {
     // alone, neither grows
     for (name, m) in [("A", &a), ("B", &b)] {
         let mut alone = m.clone();
-        for r in &mut alone.reactions {
+        for r in alone.reactions_mut().iter_mut() {
             if r.id == "EX_b_e" || r.id == "EX_a_e" {
                 (r.lower_bound, r.upper_bound) = (0.0, 1000.0);
             }

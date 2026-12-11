@@ -23,7 +23,7 @@ fn main() -> fluxome::Result<()> {
         for row in &rows {
             balance = balance.max(row.iter().map(|&(j, c)| c * v[j]).sum::<f64>().abs());
         }
-        for (r, &x) in model.reactions.iter().zip(v) {
+        for (r, &x) in model.reactions().iter().zip(v) {
             bounds = bounds.max(r.lower_bound - x).max(x - r.upper_bound);
         }
     }

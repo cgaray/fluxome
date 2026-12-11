@@ -97,7 +97,7 @@ Instead of fitting fluxes, FASTCORE (Vlassis et al. 2014) builds a smaller model
 ```rust,noplayground
 let consistent = model.fastcc().run()?;                     // first drop blocked reactions
 let mut m = model.clone();
-m.remove_reactions(model.reactions.iter().map(|r| r.id.as_str()).filter(|id| !consistent.iter().any(|c| c == id)).collect::<Vec<_>>())?;
+m.remove_reactions(model.reactions().iter().map(|r| r.id.as_str()).filter(|id| !consistent.iter().any(|c| c == id)).collect::<Vec<_>>())?;
 let kept = m.fastcore(core_ids).run()?;                    // reaction ids of the context model
 ```
 

@@ -15,7 +15,7 @@ fn main() -> fluxome::Result<()> {
     let model = fluxome::read(path)?;
     // deterministic pseudo-random values in [1, 100]
     let expr: Expression =
-        model.genes.iter().enumerate().map(|(i, g)| (g.id.clone(), 1.0 + ((i * 7919 + 13) % 100) as f64)).collect();
+        model.genes().iter().enumerate().map(|(i, g)| (g.id.clone(), 1.0 + ((i * 7919 + 13) % 100) as f64)).collect();
     println!("{} reactions, {} genes", model.num_reactions(), model.num_genes());
     let ms = |d: Duration| format!("{:.1} ms", d.as_secs_f64() * 1e3);
     for solver in solvers {

@@ -25,12 +25,12 @@ fn reads_json_and_sbml_alike() {
         assert_eq!(m.num_genes(), 137);
         assert!(m.maximize);
     }
-    for (a, b) in j.reactions.iter().zip(&s.reactions) {
+    for (a, b) in j.reactions().iter().zip(s.reactions()) {
         assert_eq!(a.id, b.id);
         assert_eq!((a.lower_bound, a.upper_bound), (b.lower_bound, b.upper_bound), "{}", a.id);
         assert_eq!(a.objective_coefficient, b.objective_coefficient, "{}", a.id);
         let named = |m: &Model, r: &Reaction| {
-            let mut v: Vec<(String, f64)> = r.metabolites.iter().map(|&(i, c)| (m.metabolites[i].id.clone(), c)).collect();
+            let mut v: Vec<(String, f64)> = r.metabolites.iter().map(|&(i, c)| (m.metabolites()[i].id.clone(), c)).collect();
             v.sort_by(|x, y| x.0.cmp(&y.0));
             v
         };
@@ -38,7 +38,7 @@ fn reads_json_and_sbml_alike() {
     }
     let pfk = j.require_reaction("PFK").unwrap();
     assert_eq!(j.gene_rule(pfk), s.gene_rule(pfk));
-    let glc = &s.metabolites[s.require_metabolite("glc__D_e").unwrap()];
+    let glc = &s.metabolites()[s.require_metabolite("glc__D_e").unwrap()];
     assert_eq!(glc.formula.as_deref(), Some("C6H12O6"));
     assert_eq!(glc.charge, Some(0));
     assert!(glc.annotation.contains_key("bigg.metabolite"));
@@ -48,9 +48,9 @@ fn reads_json_and_sbml_alike() {
 fn json_round_trip() {
     let m = ecoli("json");
     let back = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
-    assert_eq!(back.reactions, m.reactions);
-    assert_eq!(back.metabolites, m.metabolites);
-    assert_eq!(back.genes, m.genes);
+    assert_eq!(back.reactions(), m.reactions());
+    assert_eq!(back.metabolites(), m.metabolites());
+    assert_eq!(back.genes(), m.genes());
 }
 
 /// Numbers read exactly (as Python's json does), so that a model written and
@@ -63,9 +63,9 @@ fn json_numbers_read_exactly() {
         r#"{{"metabolites": [{{"id": "a"}}], "reactions": [{{"id": "EX_a", "metabolites": {{"a": -1}}, "lower_bound": 0, "upper_bound": {digits}}}], "genes": []}}"#
     );
     let m = io::json::parse(&text).unwrap();
-    assert_eq!(m.reactions[0].upper_bound, 1.7777e109);
+    assert_eq!(m.reactions()[0].upper_bound, 1.7777e109);
     let back = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
-    assert_eq!(back.reactions[0].upper_bound.to_bits(), m.reactions[0].upper_bound.to_bits());
+    assert_eq!(back.reactions()[0].upper_bound.to_bits(), m.reactions()[0].upper_bound.to_bits());
 }
 
 #[test]
@@ -73,20 +73,20 @@ fn json_infinite_bounds_and_null_names() {
     // cobrapy writes infinite bounds as "inf"/"-inf"; older files have null (#5)
     let mut m = ecoli("json");
     let j = m.require_reaction("PGK").unwrap();
-    m.reactions[j].lower_bound = f64::NEG_INFINITY;
-    m.reactions[j].upper_bound = f64::INFINITY;
+    m.reactions_mut()[j].lower_bound = f64::NEG_INFINITY;
+    m.reactions_mut()[j].upper_bound = f64::INFINITY;
     let text = io::json::to_string(&m).unwrap();
     assert!(text.contains("\"lower_bound\": \"-inf\"") && text.contains("\"upper_bound\": \"inf\""));
     let back = io::json::parse(&text).unwrap();
-    assert_eq!(back.reactions[j].lower_bound, f64::NEG_INFINITY);
-    assert_eq!(back.reactions[j].upper_bound, f64::INFINITY);
+    assert_eq!(back.reactions()[j].lower_bound, f64::NEG_INFINITY);
+    assert_eq!(back.reactions()[j].upper_bound, f64::INFINITY);
     let nulls = text
         .replace("\"lower_bound\": \"-inf\"", "\"lower_bound\": null")
         .replace("\"upper_bound\": \"inf\"", "\"upper_bound\": null")
         .replace("\"name\": \"Phosphoglycerate kinase\"", "\"name\": null");
     let back = io::json::parse(&nulls).unwrap();
-    assert_eq!((back.reactions[j].lower_bound, back.reactions[j].upper_bound), (f64::NEG_INFINITY, f64::INFINITY));
-    assert_eq!(back.reactions[j].name, "");
+    assert_eq!((back.reactions()[j].lower_bound, back.reactions()[j].upper_bound), (f64::NEG_INFINITY, f64::INFINITY));
+    assert_eq!(back.reactions()[j].name, "");
     assert!(io::json::parse(&text.replace("\"lower_bound\": \"-inf\"", "\"lower_bound\": \"lots\"")).is_err());
 }
 
@@ -231,7 +231,7 @@ fn infeasible_and_unbounded() {
 
     // equations default to bounds of ±1000; without them the export is unlimited
     let mut m = toy();
-    for r in &mut m.reactions {
+    for r in m.reactions_mut().iter_mut() {
         r.upper_bound = f64::INFINITY;
     }
     assert!(m.fba().unwrap_err().is_unbounded());
@@ -265,7 +265,7 @@ fn constraints_limit_fluxes() {
 
     // JSON keeps them, infinite bounds included
     let back = io::json::parse(&io::json::to_string(&a).unwrap()).unwrap();
-    assert_eq!(back.constraints, a.constraints);
+    assert_eq!(back.constraints(), a.constraints());
     assert!(!io::json::to_string(&ecoli("json")).unwrap().contains("\"constraints\""));
 }
 
@@ -281,7 +281,7 @@ fn building_with_equations() {
     assert_eq!(m.num_metabolites(), 3);
     assert_eq!(m.num_genes(), 4);
     assert_eq!(m.gene_rule(1), "g1 or g2");
-    assert_eq!(m.reactions[2].name, "two-step route");
+    assert_eq!(m.reactions()[2].name, "two-step route");
     assert_eq!(m.equation("detour").unwrap(), "2 A <=> C");
     assert!(close(m.fba().unwrap().objective, 10.0, 1e-9));
     // losing both isozymes leaves the detour
@@ -336,8 +336,8 @@ fn sbml_fbc_v3_constraints() {
 </sbml>"#;
     let read = io::sbml::parse_with(sbml, &Default::default()).unwrap();
     let m = read.model;
-    assert_eq!(m.constraints.len(), 1);
-    let c = &m.constraints[0];
+    assert_eq!(m.constraints().len(), 1);
+    let c = &m.constraints()[0];
     assert_eq!((c.id.as_str(), c.lower_bound, c.upper_bound), ("pool", 0.0, 3.0));
     assert_eq!(c.reactions, vec![(m.require_reaction("in").unwrap(), 0.5)]);
     assert!(read.warnings.iter().any(|w| w.contains("quad") && w.contains("quadratic")), "{:?}", read.warnings);
@@ -365,7 +365,7 @@ fn pair_deletion_can_undo_an_infeasible_single() -> Result<(), Error> {
 #[test]
 fn pair_deletions_match_brute_force() {
     let m = ecoli("json");
-    let genes: Vec<&str> = m.genes.iter().take(45).map(|g| g.id.as_str()).collect();
+    let genes: Vec<&str> = m.genes().iter().take(45).map(|g| g.id.as_str()).collect();
     let scan = m.deletions().only(genes.iter().copied()).pairs().run().unwrap();
     assert_eq!(scan.len(), 45 * 44 / 2);
     for d in &scan {
@@ -407,9 +407,9 @@ fn mat_text_beyond_ascii() {
     // non-ASCII text is written as UTF-8, which scipy (cobrapy) decodes (#11)
     let mut m = ecoli("json");
     let j = m.require_reaction("PGK").unwrap();
-    m.reactions[j].name = "α-kinase ü ✓".into();
+    m.reactions_mut()[j].name = "α-kinase ü ✓".into();
     let back = io::mat::parse_with(&io::mat::to_bytes(&m).unwrap(), &Default::default()).unwrap().model;
-    assert_eq!(back.reactions[j].name, "α-kinase ü ✓");
+    assert_eq!(back.reactions()[j].name, "α-kinase ü ✓");
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn coefficients_must_be_finite() {
     // the LP can't hold NaN or infinite coefficients: refuse them on input (#6)
     let mut m = ecoli("json");
     let j = m.require_reaction("PGK").unwrap();
-    let mut r = m.reactions[j].clone();
+    let mut r = m.reactions()[j].clone();
     r.id = "PGK2".into();
     r.metabolites[0].1 = f64::NAN;
     let e = m.add_reaction(r.clone()).unwrap_err().to_string();
@@ -431,7 +431,7 @@ fn coefficients_must_be_finite() {
     let mut p = m.problem();
     assert!(p.set_objective([("PGK", f64::NAN)], true).is_err());
     // nothing above changed the model
-    assert!(m.fba().is_ok() && m.reaction_index("PGK2").is_none() && m.constraints.is_empty());
+    assert!(m.fba().is_ok() && m.reaction_index("PGK2").is_none() && m.constraints().is_empty());
     let sbml = io::sbml::to_string(&m).unwrap().replacen("stoichiometry=\"1\"", "stoichiometry=\"NaN\"", 1);
     assert!(io::sbml::parse(&sbml).unwrap_err().to_string().contains("stoichiometric coefficient NaN"));
 }
@@ -443,13 +443,16 @@ fn coefficients_must_be_finite() {
 fn analyses_refuse_numbers_set_directly() {
     type Corrupt = fn(&mut Model);
     let corruptions: [(&str, Corrupt); 9] = [
-        ("lower bound +inf", |m| m.reactions[0].lower_bound = f64::INFINITY),
-        ("upper bound -inf", |m| m.reactions[0].upper_bound = f64::NEG_INFINITY),
-        ("NaN lower bound", |m| m.reactions[0].lower_bound = f64::NAN),
-        ("lower above upper", |m| (m.reactions[0].lower_bound, m.reactions[0].upper_bound) = (5.0, 1.0)),
-        ("NaN objective", |m| m.reactions[0].objective_coefficient = f64::NAN),
-        ("infinite stoichiometry", |m| m.reactions[0].metabolites[0].1 = f64::INFINITY),
-        ("metabolite index out of range", |m| m.reactions[0].metabolites[0].0 = 1_000_000),
+        ("lower bound +inf", |m| m.reactions_mut()[0].lower_bound = f64::INFINITY),
+        ("upper bound -inf", |m| m.reactions_mut()[0].upper_bound = f64::NEG_INFINITY),
+        ("NaN lower bound", |m| m.reactions_mut()[0].lower_bound = f64::NAN),
+        ("lower above upper", |m| {
+            let r = &mut m.reactions_mut()[0];
+            (r.lower_bound, r.upper_bound) = (5.0, 1.0);
+        }),
+        ("NaN objective", |m| m.reactions_mut()[0].objective_coefficient = f64::NAN),
+        ("infinite stoichiometry", |m| m.reactions_mut()[0].metabolites[0].1 = f64::INFINITY),
+        ("metabolite index out of range", |m| m.reactions_mut()[0].metabolites[0].0 = 1_000_000),
         ("constraint lower above upper", |m| {
             let pgi = m.require_reaction("PGI").unwrap();
             m.add_constraint(fluxome::Constraint {
@@ -459,7 +462,8 @@ fn analyses_refuse_numbers_set_directly() {
                 ..Default::default()
             })
             .unwrap();
-            let c = m.constraints.last_mut().unwrap();
+            let mut constraints = m.constraints_mut();
+            let c = constraints.last_mut().unwrap();
             (c.lower_bound, c.upper_bound) = (10.0, 0.0);
         }),
         ("constraint reaction out of range", |m| {
@@ -471,7 +475,7 @@ fn analyses_refuse_numbers_set_directly() {
                 ..Default::default()
             })
             .unwrap();
-            m.constraints.last_mut().unwrap().reactions[0].0 = 1_000_000;
+            m.constraints_mut().last_mut().unwrap().reactions[0].0 = 1_000_000;
         }),
     ];
     for (what, corrupt) in corruptions {
@@ -491,7 +495,7 @@ fn analyses_refuse_numbers_set_directly() {
 fn ambiguous_inputs_are_errors() {
     let m = ecoli("json");
     let mut no_objective = m.clone();
-    for r in &mut no_objective.reactions {
+    for r in no_objective.reactions_mut().iter_mut() {
         r.objective_coefficient = 0.0;
     }
     let e = no_objective.deletions().run().unwrap_err();
@@ -519,4 +523,51 @@ fn ambiguous_inputs_are_errors() {
 
     let e = fluxome::read(std::env::temp_dir()).unwrap_err();
     assert!(e.to_string().contains("directory"), "{e}");
+}
+
+/// Changes through `reactions_mut()` keep the id lookups right: the lists
+/// can't change length there, and renamed ids are looked up by their new
+/// names.
+#[test]
+fn edits_keep_ids_in_step() {
+    let mut m = ecoli("json");
+    let pfk = m.require_reaction("PFK").unwrap();
+    m.reactions_mut()[pfk].id = "PFK_renamed".into();
+    assert_eq!(m.reaction_index("PFK_renamed"), Some(pfk));
+    assert_eq!(m.reaction_index("PFK"), None);
+    let mut genes = m.genes_mut();
+    genes[0].id = "g_new".into();
+    drop(genes);
+    assert_eq!(m.gene_index("g_new"), Some(0));
+    // removing still goes through the method, which renumbers
+    m.remove_reactions(["PGI"]).unwrap();
+    let pfl = m.require_reaction("PFL").unwrap();
+    assert_eq!(m.reactions()[pfl].id, "PFL");
+    assert!(m.fba().is_ok());
+
+    let twice = std::panic::catch_unwind(|| {
+        let mut m = ecoli("json");
+        m.reactions_mut()[0].id = "PFL".into();
+    });
+    assert!(twice.is_err(), "two reactions named PFL");
+}
+
+#[test]
+fn set_bounds_and_without() {
+    let mut m = ecoli("json");
+    m.set_bounds("EX_o2_e", 0.0..).unwrap();
+    assert!((m.fba().unwrap().objective - 0.2116629).abs() < 1e-6);
+    for bad in [(5.0, 1.0), (f64::INFINITY, f64::INFINITY), (f64::NAN, 1.0)] {
+        assert!(matches!(m.set_bounds("PGI", bad), Err(Error::Model(_))), "{bad:?}");
+    }
+    assert!(m.set_bounds("nope", 0.0).is_err());
+    // anaerobic, without PFL: as cobrapy
+    let mutant = m.without(["PFL"]).unwrap();
+    assert!((mutant.fba().unwrap().objective - 0.1799851).abs() < 1e-6);
+    let lethal = ecoli("json").without(["b1779", "PFL"]).unwrap();
+    assert!(lethal.fba().unwrap().objective.abs() < 1e-9);
+    match ecoli("json").without(["b177"]) {
+        Err(Error::NotFound { suggestion, .. }) => assert_eq!(suggestion.as_deref(), Some("b1773")),
+        other => panic!("{other:?}"),
+    }
 }

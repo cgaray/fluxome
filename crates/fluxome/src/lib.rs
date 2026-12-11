@@ -24,7 +24,10 @@
 //! # Models
 //!
 //! A [`Model`] keeps its metabolites, reactions, genes, compartments and
-//! extra constraints in public vectors.
+//! extra constraints in lists: read them with [`Model::reactions`] and the
+//! like, change their fields through [`Model::reactions_mut`] (or
+//! [`Model::set_bounds`]), and add or remove them with methods, which keep
+//! the id lookups and the indices that refer to them right.
 //!
 //! - [`Model::reaction`] adds a reaction from its equation, with `->`, `<-` or
 //!   `<=>`, coefficients and `atp[c]` compartments, adding any metabolite it
@@ -136,7 +139,7 @@ pub use expression::{Coverage, Expression};
 pub use feasible::IntoBounds;
 pub use ids::{Ids, Key};
 pub use io::{read, write};
-pub use model::{Annotation, Compartment, Constraint, Gene, Metabolite, Model, Note, Notes, Reaction};
+pub use model::{Annotation, Compartment, Constraint, Gene, Identified, ItemsMut, Metabolite, Model, Note, Notes, Reaction};
 pub use problem::{Column, FluxProblem, Row, Solution, Status};
 pub use solver::Solver;
 
