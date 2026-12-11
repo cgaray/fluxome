@@ -87,7 +87,14 @@ jobs:
         with:
           repository: cgaray/feasible
           path: feasible
-      - uses: dtolnay/rust-toolchain@1.88
+      # the version comes from Cargo.toml, not from the action's ref, which
+      # Dependabot would bump to a release that doesn't exist yet
+      - name: rust-version from Cargo.toml
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
       - run: cargo update -p feasible
       - run: cargo check --workspace --all-targets --locked
 
