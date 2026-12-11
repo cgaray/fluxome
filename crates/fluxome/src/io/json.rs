@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::model::Annotation;
+use crate::model::{Annotation, Note, Notes};
 use crate::{Compartment, Constraint, Error, Gene, Metabolite, Model, Reaction};
 
 #[derive(Deserialize, Serialize)]
@@ -106,6 +106,8 @@ struct JsonMetabolite {
     charge: Option<f64>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    notes: Map<String, Value>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -127,6 +129,8 @@ struct JsonReaction {
     subsystem: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    notes: Map<String, Value>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -136,6 +140,8 @@ struct JsonGene {
     name: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    notes: Map<String, Value>,
 }
 
 fn default_upper_bound() -> f64 {
@@ -178,6 +184,37 @@ fn annotation_to(a: &Annotation) -> Map<String, Value> {
         .collect()
 }
 
+/// Notes are text or lists of text; other JSON values are kept as their
+/// JSON text.
+fn notes_from(map: Map<String, Value>) -> Notes {
+    let text = |v: Value| match v {
+        Value::String(s) => s,
+        v => v.to_string(),
+    };
+    map.into_iter()
+        .map(|(k, v)| {
+            let note = match v {
+                Value::Array(xs) => Note::List(xs.into_iter().map(text).collect()),
+                v => Note::Text(text(v)),
+            };
+            (k, note)
+        })
+        .collect()
+}
+
+fn notes_to(notes: &Notes) -> Map<String, Value> {
+    notes
+        .iter()
+        .map(|(k, n)| {
+            let v = match n {
+                Note::Text(s) => Value::String(s.clone()),
+                Note::List(xs) => Value::Array(xs.iter().cloned().map(Value::String).collect()),
+            };
+            (k.clone(), v)
+        })
+        .collect()
+}
+
 pub fn parse(text: &str) -> Result<Model, Error> {
     let json: JsonModel = serde_json::from_str(text)?;
     let mut model = Model::new(json.id);
@@ -195,10 +232,11 @@ pub fn parse(text: &str) -> Result<Model, Error> {
             formula: m.formula.filter(|f| !f.is_empty()),
             charge: m.charge.map(|c| c.round() as i32),
             annotation: annotation_from(m.annotation),
+            notes: notes_from(m.notes),
         })?;
     }
     for g in json.genes {
-        model.add_gene(Gene { id: g.id, name: g.name, annotation: annotation_from(g.annotation) })?;
+        model.add_gene(Gene { id: g.id, name: g.name, annotation: annotation_from(g.annotation), notes: notes_from(g.notes) })?;
     }
     for r in json.reactions {
         let mut metabolites = Vec::with_capacity(r.metabolites.len());
@@ -220,6 +258,7 @@ pub fn parse(text: &str) -> Result<Model, Error> {
             gpr: None,
             subsystem: r.subsystem,
             annotation: annotation_from(r.annotation),
+            notes: notes_from(r.notes),
         })?;
         model.set_gene_rule(j, &r.gene_reaction_rule)?;
     }
@@ -255,6 +294,7 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
                 formula: m.formula.clone(),
                 charge: m.charge.map(f64::from),
                 annotation: annotation_to(&m.annotation),
+                notes: notes_to(&m.notes),
             })
             .collect(),
         reactions: model
@@ -271,12 +311,18 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
                 objective_coefficient: r.objective_coefficient,
                 subsystem: r.subsystem.clone(),
                 annotation: annotation_to(&r.annotation),
+                notes: notes_to(&r.notes),
             })
             .collect(),
         genes: model
             .genes
             .iter()
-            .map(|g| JsonGene { id: g.id.clone(), name: g.name.clone(), annotation: annotation_to(&g.annotation) })
+            .map(|g| JsonGene {
+                id: g.id.clone(),
+                name: g.name.clone(),
+                annotation: annotation_to(&g.annotation),
+                notes: notes_to(&g.notes),
+            })
             .collect(),
         constraints: model
             .constraints

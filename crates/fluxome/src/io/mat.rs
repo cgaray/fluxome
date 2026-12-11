@@ -786,6 +786,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
             formula: formulas.as_ref().map(|x| x[i].clone()).filter(|x| !x.is_empty()),
             charge: charges.as_ref().map(|x| x[i]).filter(|x| x.is_finite()).map(|x| x.round() as i32),
             annotation,
+            notes: Default::default(),
         })?;
     }
 
@@ -799,7 +800,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
             continue;
         }
         let name = gene_names.as_ref().map(|x| x[i].clone()).unwrap_or_default();
-        model.add_gene(Gene { id: id.clone(), name, annotation })?;
+        model.add_gene(Gene { id: id.clone(), name, annotation, notes: Default::default() })?;
     }
 
     // reactions
@@ -839,6 +840,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
             gpr: None,
             subsystem: subsystems.as_ref().map(|x| x[j].clone()).unwrap_or_default(),
             annotation,
+            notes: Default::default(),
         })?;
         if let Some(rule) = rules.as_ref().map(|r| r[j].as_str()).filter(|r| !r.is_empty())
             && let Err(e) = model.set_gene_rule(j, rule)

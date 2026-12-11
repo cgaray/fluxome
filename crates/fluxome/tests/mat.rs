@@ -65,7 +65,7 @@ fn mat_annotation(a: &Annotation) -> Annotation {
 }
 
 /// Everything equal, comparing stoichiometry by metabolite and only
-/// annotations that MAT-files have fields for.
+/// annotations that MAT-files have fields for; they have no notes.
 fn assert_same(a: &Model, b: &Model) {
     assert_eq!((&a.id, &a.name, a.maximize), (&b.id, &b.name, b.maximize));
     assert_eq!(a.compartments, b.compartments);
@@ -73,6 +73,7 @@ fn assert_same(a: &Model, b: &Model) {
     for (x, y) in a.metabolites.iter().zip(&b.metabolites) {
         let mut x = x.clone();
         x.annotation = mat_annotation(&x.annotation);
+        x.notes.clear();
         assert_eq!(&x, y, "{}", x.id);
     }
     assert_eq!(a.num_genes(), b.num_genes());
@@ -86,6 +87,7 @@ fn assert_same(a: &Model, b: &Model) {
         let mut r = r.clone();
         r.metabolites.sort_by_key(|&(i, _)| i);
         r.annotation = mat_annotation(&r.annotation);
+        r.notes.clear();
         r
     };
     assert_eq!(a.num_reactions(), b.num_reactions());

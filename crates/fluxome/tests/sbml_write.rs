@@ -180,3 +180,30 @@ fn xmllint_accepts_the_output() {
     let out = Command::new("xmllint").arg("--noout").arg(&path.0).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn notes_round_trip() {
+    // BiGG keeps original ids as list notes; cobrapy keeps notes in JSON and
+    // SBML (#8)
+    use fluxome::Note;
+    let mut m = ecoli("json");
+    let j = m.require_reaction("PGK").unwrap();
+    assert_eq!(m.reactions[j].notes["original_bigg_ids"], Note::List(vec!["PGK".into()]));
+    m.reactions[j].notes.insert("Confidence Level".into(), Note::Text("4 & <sure>".into()));
+    m.reactions[j].notes.insert("empty".into(), Note::List(vec![]));
+    let back = round_trip(&m);
+    assert_eq!(back.reactions[j].notes, m.reactions[j].notes);
+    assert!(back.metabolites.iter().zip(&m.metabolites).all(|(a, b)| a.notes == b.notes && !a.notes.is_empty()));
+    assert!(back.genes.iter().zip(&m.genes).all(|(a, b)| a.notes == b.notes && !a.notes.is_empty()));
+    let json = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+    assert_eq!(json.reactions[j].notes, m.reactions[j].notes);
+
+    // cobrapy writes lists as Python reprs; Level 2 COBRA keys stay fields
+    let text = io::sbml::to_string(&m)
+        .unwrap()
+        .replace("<p>original_bigg_ids: [\"PGK\"]</p>", "<p>original_bigg_ids: ['PGK', 'PGK_1']</p><p>SUBSYSTEM: Other</p>");
+    let back = io::sbml::parse(&text).unwrap();
+    let notes = &back.reactions[j].notes;
+    assert_eq!(notes["original_bigg_ids"], Note::List(vec!["PGK".into(), "PGK_1".into()]));
+    assert!(!notes.contains_key("SUBSYSTEM"));
+}

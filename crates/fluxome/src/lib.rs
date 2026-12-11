@@ -70,7 +70,7 @@ pub use expression::{Coverage, Expression};
 pub use feasible::IntoBounds;
 pub use ids::{Ids, Key};
 pub use io::{read, write};
-pub use model::{Annotation, Compartment, Constraint, Gene, Metabolite, Model, Reaction};
+pub use model::{Annotation, Compartment, Constraint, Gene, Metabolite, Model, Note, Notes, Reaction};
 pub use problem::{Column, FluxProblem, Row, Solution, Status};
 pub use solver::Solver;
 
