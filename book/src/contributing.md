@@ -23,7 +23,7 @@ cargo fmt -p fluxome -p fluxome-cli
 mdbook build book                     # or: mdbook serve book --open
 ```
 
-The hooks run `cargo fmt --check` and [typos](https://github.com/crate-ci/typos) (if installed) on commit, and clippy on push. CI runs the same checks, plus tests on Linux, macOS and Windows, a check on the minimum Rust version (1.88), [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) for licenses and advisories, and the examples. It checks out feasible next to fluxome, so the path dependency resolves the same way.
+The hooks run `cargo fmt --check` and [typos](https://github.com/crate-ci/typos) (if installed) on commit, and clippy on push. CI runs the same checks on Linux, plus the tests, the examples, the Python tests, the HiGHS and GLPK builds, and a check on the minimum Rust version (1.88). Once a week it also tests with every crate updated to its newest compatible version. CI checks out feasible next to fluxome, so the path dependency resolves the same way. The release workflow builds and smoke-tests on Linux, macOS and Windows.
 
 Use `cargo fmt -p fluxome -p fluxome-cli`, not `cargo fmt --all`: `--all` also reformats path dependencies, which would touch feasible.
 
@@ -54,7 +54,7 @@ The `Pages` workflow builds it with the book on every change to `main` and publi
 
 `ci.yml` runs on pull requests, on pushes to `main` and weekly: the checks above, plus spelling, the HiGHS backend and the Python bindings.
 
-`release.yml` runs on a `v*` tag matching the version in `Cargo.toml`. It publishes the wheels and sdist to PyPI, `fluxome` and `fluxome-cli` to crates.io, and the command-line binaries to a GitHub release and the Homebrew tap, all built against feasible from crates.io (`scripts/release-prep.sh`). Run it by hand to build everything without publishing.
+`release.yml` runs on a `v*` tag matching the version in `Cargo.toml`. It publishes the wheels and sdist to PyPI, `fluxome` and `fluxome-cli` to crates.io, and the command-line binaries to a GitHub release and the Homebrew tap, all built against feasible from crates.io (`scripts/release-prep.sh`). Run it by hand to build everything without publishing. Before tagging, rename `CHANGELOG.md`'s Unreleased section to the version and date (`## 0.2.0 - 2026-12-20`): the release notes start with it.
 
 ## Writing for the book
 
