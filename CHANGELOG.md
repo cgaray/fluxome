@@ -1,0 +1,48 @@
+# Changelog
+
+Changes that matter to people using fluxome: the library, the `fluxome`
+command and the Python package. A release's GitHub notes start with its
+section here.
+
+## Unreleased
+
+### Breaking
+
+- `fva --json` names the optimum `objective`, like the other commands, not
+  `optimum` (#39).
+- Naming a reaction twice in an objective is an error instead of adding the
+  coefficients, in the library, the CLI and Python (#40).
+
+### Added
+
+- `fluxome find MODEL TEXT` searches reaction, metabolite and gene ids and
+  names; `fluxome show MODEL ID...` gives equations, bounds, gene rules and
+  the reactions a metabolite or gene takes part in (#39).
+- Tab completion for bash, zsh and fish, including the ids of the model on
+  the command line; Homebrew installs it (#39).
+- `--bounds REACTION=LO:HI` and `--knockout GENE|REACTION` for every command
+  (#38).
+- With `--json`, errors are also written to stdout as JSON; exit status 3
+  means infeasible or unbounded (#39).
+- Progress on stderr for long analyses in a terminal, and examples in every
+  command's `--help` (#40).
+- `fluxome::progress::get()` reports how far the running analysis has come
+  (#40).
+
+### Fixed
+
+- Errors instead of solver panics for numbers set directly on a model (#36),
+  and instead of confusing answers for ambiguous inputs (#37).
+- Negative values for numeric options, such as `imat --low -1` (#40).
+- Did-you-mean suggestions catch swapped letters (`PKF`) and partial ids
+  (`EX_o2`) (#39).
+- The playground: crashes, wrong objectives and the phone layout (#35).
+
+## 0.1.1 - 2026-12-11
+
+- A browser playground, published with the book on GitHub Pages.
+
+## 0.1.0 - 2026-12-11
+
+- First release: the `fluxome` crate, the `fluxome` command and the Python
+  package.

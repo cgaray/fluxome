@@ -54,6 +54,8 @@ jobs:
           workspaces: fluxome
       - run: cargo fmt --check -p fluxome -p fluxome-cli -p fluxome-py
       - run: cargo clippy --workspace --all-targets --locked
+      # the Python bindings compile only with this feature
+      - run: cargo clippy -p fluxome-py --features python --all-targets --locked
       - run: cargo doc --workspace --no-deps --locked
       # release mode: FVA and deletion scans solve thousands of LPs
       - run: cargo test --workspace --release --locked
@@ -72,6 +74,41 @@ jobs:
           if $fx delete $data/e_coli_core.json --threshold nan 2> err.txt; then exit 1; fi
           grep -q 'not a finite number' err.txt
           $fx --json convert $data/e_coli_core.json core.xml | python3 -c 'import json, sys; assert json.load(sys.stdin)["reactions"] == 95'
+
+  # the oldest Rust that Cargo.toml's rust-version promises
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: fluxome
+      - uses: actions/checkout@v7
+        with:
+          repository: cgaray/feasible
+          path: feasible
+      - uses: dtolnay/rust-toolchain@1.88
+      - run: cargo update -p feasible
+      - run: cargo check --workspace --all-targets --locked
+
+  # Weekly, with every crate at its newest compatible version: Dependabot
+  # can't update crates (see dependabot.yml), so this shows when an update
+  # breaks the build. Fix with `cargo update` and the needed changes.
+  latest-deps:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: fluxome
+      - uses: actions/checkout@v7
+        with:
+          repository: cgaray/feasible
+          path: feasible
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo update
+      - run: cargo test --workspace --release
 
   typos:
     runs-on: ubuntu-latest
