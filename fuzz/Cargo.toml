@@ -1,0 +1,44 @@
+[package]
+name = "fluxome-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fluxome = { path = "../crates/fluxome" }
+
+# not part of the main workspace: cargo fuzz needs nightly and its own build
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "json"
+path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sbml"
+path = "fuzz_targets/sbml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mat"
+path = "fuzz_targets/mat.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false

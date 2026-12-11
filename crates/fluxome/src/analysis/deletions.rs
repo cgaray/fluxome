@@ -148,10 +148,12 @@ impl<'a> Deletions<'a> {
                 Err(e) => Err(e),
             })
         };
-        // For pairs, solve the single deletions first: deleting more only
-        // shrinks the feasible set, so if a single mutant's solution already
-        // avoids every reaction the pair removes, it is the pair's solution
-        // too, and an infeasible single makes every pair with it infeasible.
+        // For pairs, solve the single deletions first. If a single mutant's
+        // solution already avoids every reaction the pair removes, it is the
+        // pair's solution too. An infeasible single makes the pair
+        // infeasible only if the pair's deletions shrink the feasible set,
+        // i.e. every reaction they remove allows zero flux: removing one
+        // that was forced to carry flux can make a mutant feasible again.
         let singles: HashMap<usize, Outcome> = if self.pairs {
             let outcomes = par_map(&p, &items, |p, &x| {
                 let reactions = disabled(&[x]);
@@ -168,9 +170,13 @@ impl<'a> Deletions<'a> {
                 // ROOM, at distance 0)
                 return Ok(Some(wild_type));
             }
+            let shrinks = reactions.iter().all(|&j| {
+                let (lb, ub) = p.column_bounds(j);
+                lb <= 0.0 && ub >= 0.0
+            });
             for x in set {
                 match singles.get(x) {
-                    Some(None) => return Ok(None),
+                    Some(None) if shrinks => return Ok(None),
                     Some(Some((z, fluxes))) if zero_on(fluxes, &reactions) => return Ok(Some(*z)),
                     _ => {}
                 }

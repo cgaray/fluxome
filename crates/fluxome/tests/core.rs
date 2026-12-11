@@ -330,6 +330,23 @@ fn sbml_fbc_v3_constraints() {
     assert!(close(m.fba().unwrap().objective, 6.0, 1e-9));
 }
 
+/// Deleting g1 alone is infeasible (R1 must take up R0's forced flux), but
+/// deleting g0 too also removes R0, which makes the pair feasible again. A
+/// pair scan must not carry the single's infeasibility over (it once did).
+#[test]
+fn pair_deletion_can_undo_an_infeasible_single() -> Result<(), Error> {
+    let mut m = Model::new("forced");
+    m.reaction("R0", "-> a")?.bounds((2.0, 2.0)).rule("g0")?;
+    m.reaction("R1", "a ->")?.bounds((0.0, 10.0)).rule("g1")?;
+    m.reaction("EX_a", "a <=>")?.bounds((-10.0, 0.0));
+    m.maximize("R0")?;
+    let single = m.deletions().run()?;
+    assert_eq!(single.get("g1").unwrap().objective, None);
+    let pair = m.deletions().pairs().run()?;
+    assert_eq!(pair.deletions[0].objective, Some(0.0));
+    Ok(())
+}
+
 #[test]
 fn pair_deletions_match_brute_force() {
     let m = ecoli("json");
