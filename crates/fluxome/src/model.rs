@@ -361,11 +361,12 @@ impl Model {
                 Ok((j, c))
             })
             .collect::<Result<_, Error>>()?;
+        check_once(&terms, |j| self.reactions[j].id.clone())?;
         for r in &mut self.reactions {
             r.objective_coefficient = 0.0;
         }
         for (j, c) in terms {
-            self.reactions[j].objective_coefficient += c;
+            self.reactions[j].objective_coefficient = c;
         }
         self.maximize = maximize;
         Ok(())
@@ -402,6 +403,16 @@ impl Model {
             .filter(|(_, r)| r.gpr.as_ref().is_some_and(|g| !g.is_active(&active)))
             .map(|(j, _)| j)
             .collect()
+    }
+}
+
+/// Objective terms name each reaction once: two coefficients for one
+/// reaction are more likely a mistake than a sum.
+pub(crate) fn check_once(terms: &[(usize, f64)], id: impl Fn(usize) -> String) -> Result<(), Error> {
+    let mut seen = std::collections::HashSet::new();
+    match terms.iter().find(|(j, _)| !seen.insert(*j)) {
+        Some(&(j, _)) => Err(Error::Model(format!("the objective names reaction {:?} twice", id(j)))),
+        None => Ok(()),
     }
 }
 

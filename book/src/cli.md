@@ -51,6 +51,8 @@ $ fluxome delete e_coli_core.xml --knockout PFL --lethal       # in a PFL mutant
 $ fluxome fva e_coli_core.xml --bounds EX_glc__D_e=-5:,EX_o2_e=-2:
 ```
 
+`fluxome COMMAND --help` lists a command's options and examples.
+
 Lists of ids can be separated by spaces or commas: `fluxome fva model.xml PGI PFK` and `fluxome fva model.xml PGI,PFK` are the same.
 
 ## Finding ids
@@ -154,9 +156,35 @@ $ fluxome fva e_coli_core.xml EX_glc__D_e --json
 {"objective":0.8739215069684302,"fraction":1.0,"ranges":{"EX_glc__D_e":[-10.0,-9.999999989090668]}}
 ```
 
-`fba` and `pfba` write `{"objective": …, "fluxes": {id: value, …}}`, and `pfba` adds `total_flux`. An infeasible deletion has `"objective": null`.
+Every command writes one object. `fluxes` maps every reaction id to its flux. A value that doesn't exist, such as the objective of an infeasible deletion or an infinite bound, is `null`.
 
-`find` writes `{"matches": [{"kind", "id", "name", "equation"}, …]}` (`equation` for reactions only) and `show` writes `{"items": […]}`, one object per id with every field shown in a terminal. An infinite bound is `null`.
+| Command | JSON |
+|---|---|
+| `info` | `{id, metabolites, reactions, boundary_reactions, genes, constraints, compartments: [id], objective: "maximize …", medium: {exchange: uptake}}` |
+| `find` | `{matches: [{kind, id, name, equation}]}`, `equation` for reactions only; exact ids first |
+| `show` | `{items: [{kind, id, name, …}]}`: a reaction adds `equation, lower_bound, upper_bound, gene_rule, subsystem, objective_coefficient`; a metabolite `compartment, formula, charge, reactions: [id]`; a gene `reactions: [id]` |
+| `fba` | `{objective, fluxes}`; with `--summary`, `{objective, uptake: [{metabolite, reaction, rate, carbons, carbon_share}], secretion: […]}` |
+| `pfba` | `{objective, fluxes, total_flux}` |
+| `fva` | `{objective, fraction, ranges: {id: [min, max]}}` |
+| `delete` | `{wild_type, deletions: [{ids: [id], objective, relative, lethal}]}` |
+| `sample` | `{reactions: [id], samples: [[flux per reaction]]}` |
+| `envelope` | `{target, x: [id], carbon_sources: [id], points: [{x: [value], minimum, maximum, carbon_yield_minimum, carbon_yield_maximum}]}` |
+| `plane` | `{x: [id, id], points: [{x: [value, value], objective, slopes: [number, number]}]}` |
+| `medium` | `{growth, media: [{total, components, uptakes: {exchange: rate}}]}` |
+| `check` | `{model, score, checks: [{id, title, verdict, score, summary, items: [text]}]}` |
+| `gapfill` | `{solutions: [[reaction id]]}` |
+| `optknock` | `{knockouts: [id], growth, production, guaranteed}` |
+| `community` | `{growth, abundances: {member: fraction}}` |
+| `fastcc` | `{consistent: [id], reactions}` |
+| `fastcore` | `{kept: [id], reactions}` |
+| `dfba` | `{points: [{time, biomass, growth, concentrations: {exchange: mM}}]}` |
+| `eflux` | `{objective, fluxes, genes: {with_data, missing, unknown_ids}}` |
+| `gimme` | `{objective, fluxes, threshold, inconsistency, used_below_threshold, genes}` |
+| `imat` | `{objective, fluxes, low, high, score, optimal, high_reactions, low_reactions, active, inactive, genes}` |
+| `convert` | `{wrote, reactions, metabolites, genes}` |
+
+An error is `{error: {…}}` instead, described below.
+
 
 ## Errors
 
@@ -183,6 +211,8 @@ $ fluxome fba e_coli_core.xml --objective ACK --json
 | 1 | an error: a missing file, an unknown id, a bad value |
 | 2 | a usage error: an unknown option or a missing argument |
 | 3 | no optimum: the problem is infeasible (no flux distribution satisfies the bounds, e.g. after a lethal knockout) or unbounded |
+
+In a terminal, a long analysis (FVA, deletion scans, envelopes, sampling) shows its progress on stderr after a second, such as `1140 of 2248 (50%)`, and clears it before writing results. Nothing is shown when stderr is not a terminal.
 
 Warnings from reading the model also go to stderr, at most five of them followed by a count, so they never mix with the results.
 

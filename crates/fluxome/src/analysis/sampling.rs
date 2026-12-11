@@ -137,6 +137,7 @@ impl Sampler<'_> {
         drop(warmup);
 
         let chains = self.n.min(CHAINS);
+        let stage = crate::progress::stage(self.n);
         let data: Vec<f64> = (0..chains)
             .into_par_iter()
             .map(|c| {
@@ -144,7 +145,7 @@ impl Sampler<'_> {
                 // prefix of the samples draws from all chains alike
                 let count = (self.n + chains - 1 - c) / chains;
                 let mut rng = Xoshiro256::new(self.seed, c as u64);
-                space.chain(count, self.thinning, &mut rng)
+                space.chain(count, self.thinning, &mut rng, &stage)
             })
             .collect::<Vec<Vec<f64>>>()
             .into_iter()
@@ -367,7 +368,7 @@ impl Space {
     }
 
     /// `count` samples of one chain, row-major over all reactions.
-    fn chain(&self, count: usize, thinning: usize, rng: &mut Xoshiro256) -> Vec<f64> {
+    fn chain(&self, count: usize, thinning: usize, rng: &mut Xoshiro256, stage: &crate::progress::Stage) -> Vec<f64> {
         let k = self.free.len();
         let mut out = Vec::with_capacity(count * self.fixed.len());
         let mut full = self.fixed.clone();
@@ -400,6 +401,7 @@ impl Space {
                 full[j] = v;
             }
             out.extend_from_slice(&full);
+            stage.step();
             kept += 1.0;
             for (c, &v) in center.iter_mut().zip(&x) {
                 *c += (v - *c) / kept;

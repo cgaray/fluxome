@@ -4,6 +4,8 @@
 //! (or with `--tsv`), and JSON with `--json`.
 
 mod complete;
+mod examples;
+mod progress;
 mod style;
 
 use std::io::{BufWriter, IsTerminal, Write};
@@ -21,7 +23,7 @@ use serde_json::{Map, Value, json};
 use style::{Align, Style, Table, band_plot, fields, heat_map, num, short};
 
 #[derive(Parser)]
-#[command(name = "fluxome", version, about = "Constraint-based metabolic modeling", max_term_width = 100)]
+#[command(name = "fluxome", version, about = "Constraint-based metabolic modeling", max_term_width = 100, after_help = examples::MAIN)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -129,11 +131,13 @@ fn parse_normalize(s: &str) -> Result<Normalize, String> {
 #[derive(Subcommand)]
 enum Command {
     /// Size, objective and medium of a model.
+    #[command(after_help = examples::INFO)]
     Info {
         #[command(flatten)]
         input: Input,
     },
     /// Search reactions, metabolites and genes by id or name, e.g. `glucose`.
+    #[command(after_help = examples::FIND)]
     Find {
         #[command(flatten)]
         input: Input,
@@ -142,6 +146,7 @@ enum Command {
     },
     /// Reactions, metabolites or genes in detail: equation, bounds, gene
     /// rule, and the reactions a metabolite or gene takes part in.
+    #[command(after_help = examples::SHOW)]
     Show {
         #[command(flatten)]
         input: Input,
@@ -150,6 +155,7 @@ enum Command {
         ids: Vec<String>,
     },
     /// Flux balance analysis: an optimal flux distribution.
+    #[command(after_help = examples::FBA)]
     Fba {
         #[command(flatten)]
         input: Input,
@@ -167,11 +173,12 @@ enum Command {
         geometric: bool,
     },
     /// Parsimonious FBA: the optimal fluxes with the least total flux.
+    #[command(after_help = examples::PFBA)]
     Pfba {
         #[command(flatten)]
         input: Input,
         /// Fraction of the optimum to keep.
-        #[arg(value_parser = number, long, default_value_t = 1.0)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 1.0)]
         fraction: f64,
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
@@ -184,6 +191,7 @@ enum Command {
         loopless: bool,
     },
     /// Flux variability analysis: each reaction's flux range near the optimum.
+    #[command(after_help = examples::FVA)]
     Fva {
         #[command(flatten)]
         input: Input,
@@ -191,13 +199,14 @@ enum Command {
         #[arg(add = complete::reactions())]
         reactions: Vec<String>,
         /// Fraction of the optimum to keep (0: the whole feasible space).
-        #[arg(value_parser = number, long, default_value_t = 1.0)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 1.0)]
         fraction: f64,
         /// Ranges over loopless flux distributions only (exact; may solve MILPs).
         #[arg(long)]
         loopless: bool,
     },
     /// Delete genes (or reactions) one at a time, or in pairs, and re-optimize.
+    #[command(after_help = examples::DELETE)]
     Delete {
         #[command(flatten)]
         input: Input,
@@ -211,7 +220,7 @@ enum Command {
         #[arg(long)]
         pairs: bool,
         /// A deletion is lethal below this fraction of the wild type's objective.
-        #[arg(value_parser = number, long, default_value_t = 0.01)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 0.01)]
         threshold: f64,
         /// List only lethal deletions.
         #[arg(long)]
@@ -224,6 +233,7 @@ enum Command {
         room: bool,
     },
     /// Flux sampling: flux distributions drawn uniformly from the feasible space (OptGP).
+    #[command(after_help = examples::SAMPLE)]
     Sample {
         #[command(flatten)]
         input: Input,
@@ -237,10 +247,11 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         seed: u64,
         /// Keep the objective within this fraction of its optimum (default: unconstrained).
-        #[arg(value_parser = number, long)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long)]
         fraction: Option<f64>,
     },
     /// Production envelope: a target flux's range along the objective or other fluxes.
+    #[command(after_help = examples::ENVELOPE)]
     Envelope {
         #[command(flatten)]
         input: Input,
@@ -255,6 +266,7 @@ enum Command {
         points: usize,
     },
     /// Phenotype phase plane: the optimum over a grid of two fluxes, e.g. glucose and oxygen uptake.
+    #[command(after_help = examples::PLANE)]
     Plane {
         #[command(flatten)]
         input: Input,
@@ -269,11 +281,12 @@ enum Command {
         points: usize,
     },
     /// Minimal medium: the least total uptake (or the fewest uptakes) that allows growth.
+    #[command(after_help = examples::MEDIUM)]
     Medium {
         #[command(flatten)]
         input: Input,
         /// The least objective value (growth rate) the medium must allow.
-        #[arg(value_parser = number, long, default_value_t = 0.1)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 0.1)]
         growth: f64,
         /// Minimize the number of uptakes instead of the total uptake (a MILP).
         #[arg(long)]
@@ -284,6 +297,7 @@ enum Command {
     },
     /// Quality checks: balances, consistency, energy cycles, blocked
     /// reactions, annotations.
+    #[command(after_help = examples::CHECK)]
     Check {
         #[command(flatten)]
         input: Input,
@@ -298,6 +312,7 @@ enum Command {
         strict: bool,
     },
     /// Gap-filling: the fewest reactions from a database that let the objective carry flux.
+    #[command(after_help = examples::GAPFILL)]
     Gapfill {
         #[command(flatten)]
         input: Input,
@@ -305,7 +320,7 @@ enum Command {
         #[arg(add = complete::model_file())]
         universal: PathBuf,
         /// Objective value to reach (default: 1% of what the whole database allows).
-        #[arg(value_parser = number, long)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long)]
         growth: Option<f64>,
         /// Number of alternative solutions.
         #[arg(long, default_value_t = 1)]
@@ -315,6 +330,7 @@ enum Command {
         exchanges: bool,
     },
     /// OptKnock: reaction knockouts that couple a product to growth (a MILP).
+    #[command(after_help = examples::OPTKNOCK)]
     Optknock {
         #[command(flatten)]
         input: Input,
@@ -325,7 +341,7 @@ enum Command {
         #[arg(short = 'k', long, default_value_t = 1)]
         knockouts: usize,
         /// The least growth the mutant must keep.
-        #[arg(value_parser = number, long, default_value_t = 0.0)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 0.0)]
         min_growth: f64,
         /// Reactions that may be knocked out (default: non-essential internal reactions with gene rules).
         #[arg(long, value_delimiter = ',', add = complete::reactions())]
@@ -333,6 +349,7 @@ enum Command {
     },
     /// SteadyCom: the growth rate and abundances of a community of models
     /// sharing their external compartment.
+    #[command(after_help = examples::COMMUNITY)]
     Community {
         /// Member models (two or more).
         #[arg(required = true, num_args = 2.., add = complete::model_file())]
@@ -342,6 +359,7 @@ enum Command {
         names: Vec<String>,
     },
     /// FASTCC: the consistent reactions (those that can carry flux).
+    #[command(after_help = examples::FASTCC)]
     Fastcc {
         #[command(flatten)]
         input: Input,
@@ -350,6 +368,7 @@ enum Command {
         out: Option<PathBuf>,
     },
     /// FASTCORE: a small consistent model containing the core reactions.
+    #[command(after_help = examples::FASTCORE)]
     Fastcore {
         #[command(flatten)]
         input: Input,
@@ -361,11 +380,12 @@ enum Command {
         out: Option<PathBuf>,
     },
     /// Dynamic FBA of a batch culture: biomass and concentrations over time.
+    #[command(after_help = examples::DFBA)]
     Dfba {
         #[command(flatten)]
         input: Input,
         /// Initial biomass (gDW/L).
-        #[arg(value_parser = number, long, default_value_t = 0.01)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 0.01)]
         biomass: f64,
         /// A tracked metabolite by its exchange and initial concentration (mmol/L), e.g. `EX_glc__D_e=15`.
         #[arg(long = "metabolite", value_name = "EXCHANGE=MM", required = true, add = complete::bounds())]
@@ -374,13 +394,14 @@ enum Command {
         #[arg(long = "uptake", value_name = "EXCHANGE=VMAX:KM", add = complete::bounds())]
         uptakes: Vec<String>,
         /// Time step (h).
-        #[arg(value_parser = number, long, default_value_t = 0.1)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 0.1)]
         step: f64,
         /// End time (h).
-        #[arg(value_parser = number, long, default_value_t = 10.0)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 10.0)]
         until: f64,
     },
     /// E-Flux: bounds scaled by expression, relative to the most expressed reaction.
+    #[command(after_help = examples::EFLUX)]
     Eflux {
         #[command(flatten)]
         input: Input,
@@ -397,44 +418,47 @@ enum Command {
         all: bool,
     },
     /// GIMME: least flux through lowly expressed reactions, near the optimum.
+    #[command(after_help = examples::GIMME)]
     Gimme {
         #[command(flatten)]
         input: Input,
         #[command(flatten)]
         expression: ExpressionInput,
         /// Reactions expressed below this are penalized (default: the median reaction value).
-        #[arg(value_parser = number, long)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long)]
         threshold: Option<f64>,
         /// Fraction of the optimum to keep.
-        #[arg(value_parser = number, long, default_value_t = 0.9)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 0.9)]
         fraction: f64,
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
         all: bool,
     },
     /// iMAT: fluxes agreeing with the most high/low expression calls (a MILP).
+    #[command(after_help = examples::IMAT)]
     Imat {
         #[command(flatten)]
         input: Input,
         #[command(flatten)]
         expression: ExpressionInput,
         /// Reactions expressed at most this should carry no flux (default: the 25th percentile).
-        #[arg(value_parser = number, long)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long)]
         low: Option<f64>,
         /// Reactions expressed at least this should carry flux (default: the 75th percentile).
-        #[arg(value_parser = number, long)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long)]
         high: Option<f64>,
         /// The least flux of an active reaction.
-        #[arg(value_parser = number, long, default_value_t = 1.0)]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, default_value_t = 1.0)]
         epsilon: f64,
         /// List every reaction, not only those that carry flux.
         #[arg(long)]
         all: bool,
         /// Stop after this many seconds and report the best solution found.
-        #[arg(value_parser = number, long, value_name = "SECONDS")]
+        #[arg(value_parser = number, allow_negative_numbers = true, long, value_name = "SECONDS")]
         time_limit: Option<f64>,
     },
     /// Write the model as COBRA JSON, SBML or a MATLAB file, by the output extension.
+    #[command(after_help = examples::CONVERT)]
     Convert {
         #[command(flatten)]
         input: Input,
@@ -1953,8 +1977,14 @@ fn main() -> ExitCode {
         | Command::Convert { input, .. } => input.model.clone(),
         Command::Community { models, .. } => models[0].clone(),
     };
-    let mut out = Out { w: BufWriter::new(stdout.lock()), format, style: Style { color: color(tty) } };
-    match run(cli, &mut out, err_style) {
+    let progress = std::io::stderr().is_terminal().then(|| progress::Progress::start(err_style));
+    let w = progress::Quiet { w: BufWriter::new(stdout.lock()), progress: progress.clone() };
+    let mut out = Out { w, format, style: Style { color: color(tty) } };
+    let result = run(cli, &mut out, err_style);
+    if let Some(p) = &progress {
+        p.stop();
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         // e.g. piped into `head`
         Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) => {

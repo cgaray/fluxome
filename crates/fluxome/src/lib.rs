@@ -115,6 +115,7 @@ mod ids;
 pub mod io;
 mod model;
 mod problem;
+pub mod progress;
 pub mod solver;
 
 pub use analysis::deletions::{Deletion, DeletionResult, Deletions};

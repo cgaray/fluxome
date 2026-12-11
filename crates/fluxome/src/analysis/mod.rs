@@ -53,6 +53,7 @@ pub(crate) fn par_map_with<S: Threaded, T: Sync, R: Send>(
 ) -> Vec<R> {
     let threads = rayon::current_num_threads().max(1);
     let chunk = items.len().div_ceil(threads * 4).max(1);
+    let stage = crate::progress::stage(items.len());
     items
         .par_chunks(chunk)
         .flat_map_iter(|chunk| {
@@ -61,7 +62,14 @@ pub(crate) fn par_map_with<S: Threaded, T: Sync, R: Send>(
                 // the threads already keep the cores busy
                 state.single_threaded();
             }
-            chunk.iter().map(|x| f(&mut state, x)).collect::<Vec<_>>()
+            chunk
+                .iter()
+                .map(|x| {
+                    let r = f(&mut state, x);
+                    stage.step();
+                    r
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }
