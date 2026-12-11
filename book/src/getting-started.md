@@ -2,29 +2,15 @@
 
 ## Install
 
-fluxome isn't on crates.io yet. It depends on the `feasible` solver by path, so check out both repositories side by side:
-
 ```sh
-git clone https://github.com/cgaray/feasible   # fluxome expects it at ../feasible
-git clone https://github.com/cgaray/fluxome
-cd fluxome && cargo test --release
+cargo add fluxome                    # the library
+brew install cgaray/tap/fluxome      # the command line, or: cargo install fluxome-cli
+pip install fluxome                  # Python 3.9+, see Python
 ```
 
-To use the library from another crate, depend on it by path:
+Prebuilt binaries for Linux, macOS and Windows, each with a `SHA256SUMS` file, are on the [releases page](https://github.com/cgaray/fluxome/releases). fluxome needs Rust 1.88 or newer.
 
-```toml
-[dependencies]
-fluxome = { path = "../fluxome/crates/fluxome" }
-```
-
-To get the command-line tool, install it from the checkout:
-
-```sh
-cargo install --path crates/fluxome-cli
-fluxome fba model.xml
-```
-
-Or download a prebuilt binary for Linux, macOS or Windows from the GitHub releases; each comes with a `SHA256SUMS` file. fluxome needs Rust 1.88 or newer.
+To work on fluxome itself, see [Contributing](contributing.md).
 
 ## A first analysis
 
