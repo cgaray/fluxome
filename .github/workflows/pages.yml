@@ -9,6 +9,7 @@ on:
     paths:
       - "playground/**"
       - "book/**"
+      - "scripts/build-book.sh"
       - "crates/fluxome/src/**"
       - "crates/fluxome/examples/**"
       - ".github/workflows/pages.yml"
@@ -46,8 +47,7 @@ jobs:
           cp playground/site/* site/
           cp playground/wasm/target/wasm32-unknown-unknown/release/fluxome_wasm.wasm site/
           cp crates/fluxome/tests/data/e_coli_core.json site/
-          mdbook build book --dest-dir "$PWD/site/book" 2>&1 | tee build.log
-          ! grep -q ERROR build.log
+          bash scripts/build-book.sh --dest-dir "$PWD/site/book"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
