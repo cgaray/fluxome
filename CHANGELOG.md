@@ -4,6 +4,16 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
+## 0.2.3 - 2026-12-12
+
+### Fixed
+
+- A failed write now leaves the previous file intact, including when
+  converting a file in place. Replacing a file preserves its ordinary Unix
+  permission bits (#55).
+- The CLI now reports usage errors without panicking when an argument
+  contains non-UTF-8 bytes or the JSON output pipe is closed (#55).
+
 ## 0.2.2 - 2026-12-11
 
 ### Fixed

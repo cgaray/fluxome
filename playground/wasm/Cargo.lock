@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "fluxome"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "feasible",
  "flate2",
