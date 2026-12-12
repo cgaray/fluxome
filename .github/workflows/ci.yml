@@ -48,6 +48,8 @@ jobs:
         run: |
           cargo build --release --locked -p fluxome-cli
           fx=target/release/fluxome; data=crates/fluxome/tests/data
+          python3 scripts/test-cli-io.py "$fx"
+          python3 -O crates/fluxome-py/bench/test_reporting.py
           growth=$($fx fba $data/e_coli_core.json | awk -F'\t' '$1 == "# objective" { print $2 }')
           awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
           lethal=$($fx delete $data/e_coli_core.json --lethal | tail -n +3 | wc -l)
