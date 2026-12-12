@@ -1800,7 +1800,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
                 Format::Json => writeln!(
                     out.w,
                     "{}",
-                    json!({"wrote": path, "reactions": m.num_reactions(), "metabolites": m.num_metabolites(), "genes": m.genes().len()})
+                    json!({"wrote": path.to_string_lossy(), "reactions": m.num_reactions(), "metabolites": m.num_metabolites(), "genes": m.genes().len()})
                 )?,
                 Format::Pretty => writeln!(out.w, "wrote {}", path.display())?,
                 Format::Tsv => {}
@@ -1911,10 +1911,10 @@ fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         // usage errors as JSON too, on stdout beside clap's text on stderr
-        Err(e) if e.use_stderr() && std::env::args().skip(1).any(|a| a == "--json") => {
+        Err(e) if e.use_stderr() && std::env::args_os().skip(1).any(|a| a == "--json") => {
             let text = e.to_string();
             let message = text.lines().next().unwrap_or_default().trim_start_matches("error: ");
-            println!("{}", json!({"error": {"kind": "usage", "message": message}}));
+            let _ = writeln!(std::io::stdout(), "{}", json!({"error": {"kind": "usage", "message": message}}));
             e.exit()
         }
         Err(e) => e.exit(),

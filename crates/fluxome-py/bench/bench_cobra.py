@@ -13,24 +13,48 @@ and the value), or the script fails.
 
 import argparse
 import logging
+import math
 import os
 import time
 from pathlib import Path
 
 
 def best(f, repeat):
-    times, out = [], None
+    if repeat < 1:
+        raise ValueError("repeat must be positive")
+    fastest = math.inf
     for _ in range(repeat):
-        t = time.perf_counter()
-        out = f()
-        times.append(time.perf_counter() - t)
-    return min(times), out
+        start = time.perf_counter()
+        result = f()
+        elapsed = time.perf_counter() - start
+        if elapsed < fastest:
+            fastest, output = elapsed, result
+    return fastest, output
 
 
 # At 100% of the optimum, FVA ranges carry each solver's feasibility
 # tolerance: on iJR904 cobrapy with GLPK and with HiGHS differ by ~1e-6.
 def close(a, b, tol=1e-5):
-    return abs(a - b) <= tol * max(1.0, abs(a), abs(b))
+    return (a is not None and b is not None and math.isfinite(a) and math.isfinite(b)
+            and math.isclose(a, b, rel_tol=tol, abs_tol=tol))
+
+
+def checked_rows(rows):
+    table = {}
+    for key, *values in rows:
+        if key in table:
+            raise ValueError(f"duplicate result: {key}")
+        table[key] = values
+    return table
+
+
+def compare(actual, reference):
+    if not actual or actual.keys() != reference.keys():
+        raise ValueError(f"empty or mismatched results: {len(actual)} vs {len(reference)} rows")
+    for key, values in actual.items():
+        expected = reference[key]
+        if not values or len(values) != len(expected) or not all(close(a, b) for a, b in zip(values, expected)):
+            raise ValueError(f"missing or different values for {key}: {values} vs {expected}")
 
 
 def fmt(seconds):
@@ -53,28 +77,27 @@ def bench(path, repeat):
 
     t_fx, sol_fx = best(lambda: fx.fba(), repeat)
     t_cb, sol_cb = best(lambda: cb.optimize(), repeat)
-    assert abs(sol_fx.objective - sol_cb.objective_value) < 1e-6 * max(1, abs(sol_cb.objective_value))
+    if not close(sol_fx.objective, sol_cb.objective_value, 1e-6):
+        raise ValueError(f"objective mismatch: {sol_fx.objective} vs {sol_cb.objective_value}")
     rows.append(("FBA", t_fx, t_cb, None, f"objective {sol_fx.objective:.6f} / {sol_cb.objective_value:.6f}"))
 
     r = 1 if len(fx.reactions) > 1000 else repeat
     t_fx, fva_fx = best(lambda: fx.fva(), r)
     t_cb1, fva_cb = best(lambda: flux_variability_analysis(cb, processes=1), r)
-    t_cbn, _ = best(lambda: flux_variability_analysis(cb, processes=procs), r)
-    off = [
-        rid
-        for rid, (lo, hi) in fva_fx.items()
-        if not (close(lo, fva_cb.at[rid, "minimum"]) and close(hi, fva_cb.at[rid, "maximum"]))
-    ]
-    assert not off, f"FVA ranges differ from cobrapy for {len(off)} reactions, e.g. {off[:5]}"
-    rows.append(("FVA (all reactions)", t_fx, t_cb1, t_cbn, f"{len(fva_cb)} ranges agree"))
+    t_cbn, parallel = best(lambda: flux_variability_analysis(cb, processes=procs), r)
+    actual = checked_rows((key, lo, hi) for key, (lo, hi) in fva_fx.items())
+    for frame in (fva_cb, parallel):
+        compare(actual, checked_rows(frame[["minimum", "maximum"]].itertuples(name=None)))
+    rows.append(("FVA (all reactions)", t_fx, t_cb1, t_cbn, f"{len(actual)} ranges agree"))
 
     t_fx, del_fx = best(lambda: fx.deletions(), r)
     t_cb1, del_cb = best(lambda: single_gene_deletion(cb, processes=1), r)
-    t_cbn, _ = best(lambda: single_gene_deletion(cb, processes=procs), r)
-    growth_cb = {next(iter(ids)): g for ids, g in zip(del_cb["ids"], del_cb["growth"].fillna(0.0))}
-    off = [d.id for d in del_fx if not close(d.objective or 0.0, growth_cb[d.id])]
-    assert not off, f"deletion growth differs from cobrapy for {len(off)} genes, e.g. {off[:5]}"
-    rows.append(("single gene deletions", t_fx, t_cb1, t_cbn, f"{len(growth_cb)} genes agree"))
+    t_cbn, parallel = best(lambda: single_gene_deletion(cb, processes=procs), r)
+    actual = checked_rows((d.id, d.objective) for d in del_fx)
+    for frame in (del_cb, parallel):
+        reference = checked_rows((key, value) for (key,), value in zip(frame["ids"], frame["growth"]))
+        compare(actual, reference)
+    rows.append(("single gene deletions", t_fx, t_cb1, t_cbn, f"{len(actual)} genes agree"))
     return rows
 
 

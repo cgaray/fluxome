@@ -46,6 +46,48 @@ pub fn read_with_warnings(path: impl AsRef<Path>) -> Result<(Model, Vec<String>)
     }
 }
 
+// Keep the old file intact until the entire replacement has been written.
+fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    let target = if path.is_symlink() { path.canonicalize()? } else { path.to_owned() };
+    let builder = &mut tempfile::Builder::new();
+    let previous = match target.metadata() {
+        Ok(meta) => {
+            if !meta.is_file() || meta.permissions().readonly() {
+                return Err(Error::new(ErrorKind::PermissionDenied, "expected a writable regular file"));
+            }
+            // Check actual write access without truncating the destination.
+            std::fs::OpenOptions::new().write(true).open(&target)?;
+            Some(meta.permissions())
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(std::fs::Permissions::from_mode(0o666));
+            }
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let mut tmp = builder.tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(bytes.as_ref())?;
+    // Creation applies the process umask. Restore ordinary access bits only
+    // after writing, without copying setuid or setgid to a new file.
+    if let Some(permissions) = previous {
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::Permissions::from_mode(permissions.mode() & 0o777)
+        };
+        tmp.as_file().set_permissions(permissions)?;
+    }
+    tmp.as_file().sync_all()?;
+    tmp.persist(target).map_err(|e| e.error)?;
+    Ok(())
+}
+
 /// Writes a model by file extension: `.json` (COBRA JSON), `.xml`/`.sbml`
 /// (SBML Level 3 with fbc, see [`sbml::to_string`]) or `.mat` (a compressed
 /// COBRA Toolbox MAT-file, see [`mat::to_bytes`]); a trailing `.gz` gzips it.
@@ -66,25 +108,25 @@ pub fn write(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     } else {
         bytes
     };
-    std::fs::write(path, bytes).map_err(|e| Error::io(path, e))
+    replace_file(path, bytes).map_err(|e| Error::io(path, e))
 }
 
 /// Writes a model as COBRA JSON.
 pub fn write_json(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
-    std::fs::write(path, json::to_string(model)?).map_err(|e| Error::io(path, e))
+    replace_file(path, json::to_string(model)?).map_err(|e| Error::io(path, e))
 }
 
 /// Writes a model as SBML (see [`sbml::to_string`]).
 pub fn write_sbml(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
-    std::fs::write(path, sbml::to_string(model)?).map_err(|e| Error::io(path, e))
+    replace_file(path, sbml::to_string(model)?).map_err(|e| Error::io(path, e))
 }
 
 /// Writes a model as a compressed COBRA Toolbox MAT-file (see [`mat::to_bytes`]).
 pub fn write_mat(model: &Model, path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
-    std::fs::write(path, mat::to_bytes(model)?).map_err(|e| Error::io(path, e))
+    replace_file(path, mat::to_bytes(model)?).map_err(|e| Error::io(path, e))
 }
 
 enum Format {

@@ -79,7 +79,7 @@ jobs:
           path: dist
 
   pypi:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     environment: pypi
@@ -103,7 +103,7 @@ jobs:
           skip-existing: true
 
   crates:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     environment: release
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
@@ -175,7 +175,7 @@ jobs:
           path: dist
 
   github:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     environment: release
     needs: [cli, wheels, sdist]
     runs-on: ubuntu-latest
