@@ -52,7 +52,9 @@ The `Pages` workflow builds it with the book on every change to `main` and publi
 
 `ci.yml` runs on pull requests, on pushes to `main` and weekly: the checks above, plus spelling, the HiGHS backend and the Python bindings.
 
-`release.yml` runs on a `v*` tag matching the version in `Cargo.toml`. It publishes the wheels and sdist to PyPI, `fluxome` and `fluxome-cli` to crates.io, and the command-line binaries to a GitHub release and the Homebrew tap. Run it by hand to build everything without publishing. Before tagging, rename `CHANGELOG.md`'s Unreleased section to the version and date (`## 0.2.0 - 2026-12-20`): the release notes start with it.
+Prepare a release from the repository root with `python3 scripts/bump-version.py 0.2.4 "Describe the change."` Substitute the new version and a user-facing note. If `CHANGELOG.md` already has a populated `## Unreleased` section, omit the note. The command updates the manifest, three lockfiles and dated release notes locally using Cargo’s offline cache.
+
+Review the diff and merge it through a pull request. Push the matching `vX.Y.Z` tag on the merged commit to publish the Python packages to PyPI, both Rust crates to crates.io and the CLI archives to GitHub Releases and Homebrew. A manual run of `release.yml` builds the packages without publishing.
 
 ## Writing for the book
 
