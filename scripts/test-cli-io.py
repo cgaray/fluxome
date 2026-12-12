@@ -38,3 +38,11 @@ os.close(reader)
 with os.fdopen(writer, "wb") as closed_pipe:
     result = subprocess.run([cli, "unknown", "--json"], stdout=closed_pipe, stderr=subprocess.PIPE)
     assert result.returncode == 2, result
+
+# An existing file keeps its access mode even under a stricter creation mask.
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / "shared.json"
+    path.write_text('{"id":"test","metabolites":[],"reactions":[],"genes":[]}')
+    path.chmod(0o664)
+    subprocess.run([cli, "convert", path, path], check=True, umask=0o077)
+    assert path.stat().st_mode & 0o777 == 0o664

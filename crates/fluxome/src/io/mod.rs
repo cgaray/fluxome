@@ -51,13 +51,15 @@ fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
 
     let target = if path.is_symlink() { path.canonicalize()? } else { path.to_owned() };
-    let mut builder = tempfile::Builder::new();
-    match target.metadata() {
+    let builder = &mut tempfile::Builder::new();
+    let previous = match target.metadata() {
         Ok(meta) => {
             if !meta.is_file() || meta.permissions().readonly() {
                 return Err(Error::new(ErrorKind::PermissionDenied, "expected a writable regular file"));
             }
-            builder.permissions(meta.permissions());
+            // Check actual write access without truncating the destination.
+            std::fs::OpenOptions::new().write(true).open(&target)?;
+            Some(meta.permissions())
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {
             #[cfg(unix)]
@@ -65,11 +67,22 @@ fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
                 use std::os::unix::fs::PermissionsExt;
                 builder.permissions(std::fs::Permissions::from_mode(0o666));
             }
+            None
         }
         Err(e) => return Err(e),
-    }
+    };
     let mut tmp = builder.tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
     tmp.write_all(bytes.as_ref())?;
+    // Creation applies the process umask. Restore ordinary access bits only
+    // after writing, without copying setuid or setgid to a new file.
+    if let Some(permissions) = previous {
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::Permissions::from_mode(permissions.mode() & 0o777)
+        };
+        tmp.as_file().set_permissions(permissions)?;
+    }
     tmp.as_file().sync_all()?;
     tmp.persist(target).map_err(|e| e.error)?;
     Ok(())
