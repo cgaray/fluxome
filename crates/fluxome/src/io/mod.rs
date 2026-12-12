@@ -29,20 +29,42 @@ pub fn read_with_warnings(path: impl AsRef<Path>) -> Result<(Model, Vec<String>)
         return Err(Error::Model(format!("{} is a directory, not a model file", path.display())));
     }
     let (format, gzipped) = format(path)?;
-    let mut bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-    if gzipped {
-        let mut out = Vec::new();
-        MultiGzDecoder::new(bytes.as_slice()).read_to_end(&mut out).map_err(|e| Error::io(path, e))?;
-        bytes = out;
-    }
-    if let Format::Mat = format {
-        return mat::parse_with(&bytes, &mat::MatOptions::default()).map(|r| (r.model, r.warnings));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| Error::Model(format!("{} is not UTF-8 text", path.display())))?;
-    match format {
-        Format::Json => Ok((json::parse(&text)?, Vec::new())),
-        Format::Sbml => sbml::parse_with(&text, &sbml::SbmlOptions::default()).map(|r| (r.model, r.warnings)),
-        Format::Mat => unreachable!("read above"),
+    let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+    decode(path, &bytes, gzipped, |_| format)
+}
+
+/// Reads an uploaded file and returns its warnings. Unlike [`read_with_warnings`],
+/// this accepts unknown extensions. A MATLAB header or a leading JSON object
+/// can identify the format after decompression. Otherwise assume SBML.
+pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<(Model, Vec<String>), Error> {
+    // Upload names are labels, so even ".gz" by itself denotes gzip.
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".gz");
+    let label = stem.unwrap_or(&lower);
+    decode(Path::new(name), bytes, stem.is_some(), |data| {
+        if label.ends_with(".mat") || data.starts_with(b"MATLAB") {
+            Format::Mat
+        } else if label.ends_with(".json") || data.trim_ascii_start().starts_with(b"{") {
+            Format::Json
+        } else {
+            Format::Sbml
+        }
+    })
+}
+
+fn decode(path: &Path, bytes: &[u8], gzipped: bool, select: impl FnOnce(&[u8]) -> Format) -> Result<(Model, Vec<String>), Error> {
+    let mut unpacked = Vec::new();
+    let data = if gzipped {
+        MultiGzDecoder::new(bytes).read_to_end(&mut unpacked).map_err(|e| Error::io(path, e))?;
+        unpacked.as_slice()
+    } else {
+        bytes
+    };
+    let text = || std::str::from_utf8(data).map_err(|_| Error::Model(format!("{} is not UTF-8 text", path.display())));
+    match select(data) {
+        Format::Json => Ok((json::parse(text()?)?, Vec::new())),
+        Format::Sbml => sbml::parse_with(text()?, &sbml::SbmlOptions::default()).map(|r| (r.model, r.warnings)),
+        Format::Mat => mat::parse_with(data, &mat::MatOptions::default()).map(|r| (r.model, r.warnings)),
     }
 }
 
@@ -150,4 +172,35 @@ fn format(path: &Path) -> Result<(Format, bool), Error> {
         ext => return Err(Error::Model(format!("unknown model file type {ext:?}"))),
     };
     Ok((format, gzipped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uploads_detect_content_after_decompression_but_paths_require_an_extension() {
+        let json = br#" {"id":"test","metabolites":[],"reactions":[],"genes":[]}"#;
+        let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+        gz.write_all(json).unwrap();
+        let compressed = gz.finish().unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.JSON.GZ");
+        std::fs::write(&path, &compressed).unwrap();
+        let (model, warnings) = read_with_warnings(&path).unwrap();
+        assert_eq!(model.id, "test");
+        for (name, bytes) in
+            [("upload", json.as_slice()), ("upload.dat.GZ", compressed.as_slice()), (".gz", compressed.as_slice())]
+        {
+            let (uploaded, notes) = read_bytes(name, bytes).unwrap();
+            assert_eq!(uploaded.id, model.id);
+            assert_eq!(notes, warnings);
+        }
+        let unknown = dir.path().join("upload");
+        std::fs::write(&unknown, json).unwrap();
+        assert!(read(unknown).unwrap_err().to_string().contains("unknown model file type"));
+        assert!(matches!(read_bytes("broken.json.gz", json), Err(Error::Io { .. })));
+        assert!(read_bytes("bad.json", &[0xff]).unwrap_err().to_string().contains("UTF-8"));
+    }
 }
