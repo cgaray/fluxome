@@ -127,8 +127,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: |
-          pip install maturin pytest numpy pandas
+          pip install maturin pytest numpy pandas mypy==2.4.1
           maturin build --release --locked -m crates/fluxome-py/Cargo.toml -o wheels
           pip install wheels/fluxome-*.whl
+          python -m mypy.stubtest fluxome --ignore-disjoint-bases
           # a hang names its test and dumps every thread after 2 minutes
           pytest -v -o faulthandler_timeout=120 crates/fluxome-py/tests
