@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 
 use fluxome::{Annotation, Error, FluxProblem, Model, Note, Notes, Solution, Solver};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
@@ -30,8 +30,9 @@ use crate::{OrRaise, parse_solver};
 /// `with model:` undoes every change made to the model inside the block.
 #[pyclass(name = "Model", module = "fluxome")]
 pub struct PyModel {
-    pub(crate) inner: Model,
-    saved: Vec<Model>,
+    // Copies and context snapshots share data until the first edit.
+    pub(crate) inner: Arc<Model>,
+    saved: Vec<Arc<Model>>,
     /// The LP of the last `fba()`, keyed by a hash of everything but the
     /// bounds and the objective, so repeated solves after bound or
     /// objective changes warm-start (as cobrapy's `optimize` does).
@@ -40,7 +41,17 @@ pub struct PyModel {
 
 impl From<Model> for PyModel {
     fn from(inner: Model) -> PyModel {
-        PyModel { inner, saved: Vec::new(), lp: Mutex::new(None) }
+        Self::shared(Arc::new(inner))
+    }
+}
+
+impl PyModel {
+    fn shared(inner: Arc<Model>) -> Self {
+        Self { inner, saved: Vec::new(), lp: Mutex::new(None) }
+    }
+
+    fn edit(&mut self) -> &mut Model {
+        Arc::make_mut(&mut self.inner)
     }
 }
 
@@ -217,7 +228,7 @@ impl PyModel {
 
     #[setter]
     fn set_id(&mut self, id: String) {
-        self.inner.id = id;
+        self.edit().id = id;
     }
 
     #[getter]
@@ -227,7 +238,7 @@ impl PyModel {
 
     #[setter]
     fn set_name(&mut self, name: String) {
-        self.inner.name = name;
+        self.edit().name = name;
     }
 
     /// The reactions: `model.reactions["PGK"]`, `len(model.reactions)`,
@@ -284,7 +295,7 @@ impl PyModel {
         // Conversion can call Python code that reads this same model.
         let mut model = slf.try_borrow_mut().map_err(busy)?;
         let maximize = model.inner.maximize;
-        model.inner.set_objective(terms, maximize).or_raise()
+        model.edit().set_objective(terms, maximize).or_raise()
     }
 
     /// `"max"` or `"min"`.
@@ -295,7 +306,7 @@ impl PyModel {
 
     #[setter]
     fn set_objective_direction(&mut self, direction: &str) -> PyResult<()> {
-        self.inner.maximize = match direction {
+        self.edit().maximize = match direction {
             "max" | "maximize" => true,
             "min" | "minimize" => false,
             _ => return Err(PyValueError::new_err(format!("objective direction {direction:?} is not \"max\" or \"min\""))),
@@ -320,9 +331,8 @@ impl PyModel {
         objective: Option<f64>,
     ) -> PyResult<PyReaction> {
         let mut this = slf.try_borrow_mut().map_err(busy)?;
-        let m = &mut this.inner;
-        // validate everything first, so that a bad argument adds nothing
-        if m.reaction_index(id).is_some() {
+        // Validate before detaching a shared snapshot.
+        if this.inner.reaction_index(id).is_some() {
             return Err(PyValueError::new_err(format!("the model already has a reaction {id:?}")));
         }
         if let Some((lo, hi)) = bounds {
@@ -334,7 +344,7 @@ impl PyModel {
         if let Some(rule) = rule {
             fluxome::gpr::Expr::parse(rule).map_err(|message| Error::Gpr { rule: rule.into(), message }).or_raise()?;
         }
-        let mut r = m.reaction(id, equation).or_raise()?;
+        let mut r = this.edit().reaction(id, equation).or_raise()?;
         if let Some(b) = bounds {
             r = r.bounds(b);
         }
@@ -363,7 +373,7 @@ impl PyModel {
 
     /// An independent copy.
     fn copy(&self) -> PyModel {
-        PyModel::from(self.inner.clone())
+        Self::shared(Arc::clone(&self.inner))
     }
 
     fn __copy__(&self) -> PyModel {
@@ -375,8 +385,11 @@ impl PyModel {
     }
 
     fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
-        let copy = slf.borrow().inner.clone();
-        slf.try_borrow_mut().map_err(busy)?.saved.push(copy);
+        {
+            let mut model = slf.try_borrow_mut().map_err(busy)?;
+            let copy = Arc::clone(&model.inner);
+            model.saved.push(copy);
+        }
         Ok(slf)
     }
 
@@ -1085,13 +1098,13 @@ impl PyModel {
     /// Undone by `with model:` like any other change.
     fn remove_reactions(&mut self, reactions: &Bound<'_, PyAny>) -> PyResult<()> {
         let ids = ids_arg(reactions)?;
-        self.inner.remove_reactions(ids).or_raise()
+        self.edit().remove_reactions(ids).or_raise()
     }
 
     /// Removes constraints by id. Undone by `with model:`.
     fn remove_constraints(&mut self, constraints: &Bound<'_, PyAny>) -> PyResult<()> {
         let ids = ids_arg(constraints)?;
-        self.inner.remove_constraints(ids).or_raise()
+        self.edit().remove_constraints(ids).or_raise()
     }
 
     /// The exchange reactions' ids: boundary reactions of the external
@@ -1246,7 +1259,7 @@ impl PyReaction {
     fn write<R>(&self, py: Python<'_>, f: impl FnOnce(&mut Model, usize) -> PyResult<R>) -> PyResult<R> {
         let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let j = locate(m.inner.reaction_ids(), &self.id, self.index, "reaction")?;
-        f(&mut m.inner, j)
+        f(m.edit(), j)
     }
 
     fn set_bounds(&self, py: Python<'_>, lower: Option<f64>, upper: Option<f64>) -> PyResult<()> {
@@ -1481,7 +1494,7 @@ impl PyMetabolite {
     fn write(&self, py: Python<'_>, f: impl FnOnce(&mut fluxome::Metabolite)) -> PyResult<()> {
         let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let i = locate(m.inner.metabolite_ids(), &self.id, self.index, "metabolite")?;
-        f(&mut m.inner.metabolites_mut()[i]);
+        f(&mut m.edit().metabolites_mut()[i]);
         Ok(())
     }
 }
@@ -1606,7 +1619,7 @@ impl PyGene {
     fn write(&self, py: Python<'_>, f: impl FnOnce(&mut fluxome::Gene)) -> PyResult<()> {
         let mut m = self.model.try_borrow_mut(py).map_err(busy)?;
         let g = locate(m.inner.gene_ids(), &self.id, self.index, "gene")?;
-        f(&mut m.inner.genes_mut()[g]);
+        f(&mut m.edit().genes_mut()[g]);
         Ok(())
     }
 }
