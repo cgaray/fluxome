@@ -2,6 +2,7 @@
 (crates/fluxome/tests)."""
 
 import copy
+import errno
 import math
 import threading
 import time
@@ -47,9 +48,43 @@ def test_read_both_formats(model):
     assert repr(model) == "<Model e_coli_core: 95 reactions, 72 metabolites, 137 genes>"
 
 
+def test_readonly_destination(tmp_path):
+    path = tmp_path / "read only.json"
+    path.write_bytes(b"keep me")
+    original = path.stat().st_mode
+    path.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError) as exc:
+            fluxome.Model().write(path)
+        assert exc.value.filename == str(path)
+        assert path.read_bytes() == b"keep me"
+        assert list(tmp_path.iterdir()) == [path]
+    finally:
+        path.chmod(original)
+
+
+def test_file_error_details(tmp_path):
+    path = tmp_path / "broken.json.gz"
+    path.write_bytes(b"invalid gzip")
+    with pytest.raises(OSError) as exc:
+        fluxome.read(path)
+    assert exc.value.filename == str(path)
+    assert exc.value.errno is None
+
+
+def test_view_get_default():
+    view = fluxome.Model().genes
+    sentinel = object()
+    assert view.get("missing") is None
+    assert view.get("missing", sentinel) is sentinel
+
+
 def test_missing_file_and_bad_extension(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        fluxome.read(tmp_path / "nope.json")
+    missing = tmp_path / "missing file.json"
+    with pytest.raises(FileNotFoundError) as exc:
+        fluxome.read(missing)
+    assert exc.value.filename == str(missing)
+    assert exc.value.errno == errno.ENOENT
     (tmp_path / "m.txt").write_text("")
     with pytest.raises(ValueError, match="unknown model file type"):
         fluxome.read(tmp_path / "m.txt")

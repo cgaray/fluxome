@@ -199,7 +199,10 @@ See [Envelopes and media](guide/envelopes.md), [Quality](guide/quality.md) for g
 | unbounded objective | `fluxome.Unbounded` |
 | other solver failures, unknown solver | `fluxome.SolverError` (the base class of the two above) |
 | missing file | `FileNotFoundError` |
+| other file I/O errors | `OSError` or a subclass |
 | bad equation, rule, bounds or fraction | `ValueError` |
+
+For file I/O errors, use `exc.filename` for the path and `exc.errno` for the error number when available.
 
 ```python
 try:
