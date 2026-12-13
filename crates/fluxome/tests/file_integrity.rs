@@ -60,3 +60,28 @@ fn unsupported_shapes_leave_the_destination_intact() {
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
     }
 }
+
+#[test]
+fn export_warnings_follow_the_destination_and_the_data() {
+    let mut m = io::json::parse(
+        r#"{
+        "metabolites":[{"id":"x[c]","charge":-1.0},{"id":"y_c"}],
+        "reactions":[{"id":"r","metabolites":{"x[c]":1}}],
+        "constraints":[{"id":"q","reactions":{"r":1},"upper_bound":5}]
+    }"#,
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&io::json::to_string(&m).unwrap()).unwrap();
+    assert_eq!(json["metabolites"][0]["charge"].as_i64(), Some(-1));
+    let warnings = |m: &Model, path: &str| io::write_warnings(m, path).unwrap().join(" ");
+    assert!(warnings(&m, "a.xml").is_empty());
+    assert!(warnings(&m, "a.json.gz").contains("constraints"));
+    let mat = warnings(&m, "a.MAT.gz");
+    for risk in ["bracketed", "compartment", "coupling"] {
+        assert!(mat.contains(risk), "{mat}");
+    }
+    m.maximize = false;
+    assert!(warnings(&m, "a.sbml.gz").contains("empty objective"));
+    m.set_objective([("r", 1.0)], false).unwrap();
+    assert!(warnings(&m, "a.sbml.gz").is_empty());
+}

@@ -60,6 +60,12 @@ jobs:
           grep -q 'not a finite number' err.txt
           $fx --json convert $data/e_coli_core.json core.xml | python3 -c 'import json, sys; assert json.load(sys.stdin)["reactions"] == 95'
 
+      - name: Independent file readers
+        run: |
+          python3 -m venv .compat
+          .compat/bin/pip install cobra==0.32.1 scipy jsonschema
+          .compat/bin/python scripts/test-compatibility.py target/release/fluxome
+
   windows-file-safety:
     runs-on: windows-latest
     timeout-minutes: 30

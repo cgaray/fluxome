@@ -119,6 +119,29 @@ fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Known export losses and interoperability risks for this destination.
+/// Does not touch the file. An empty list does not certify a lossless conversion.
+pub fn write_warnings(model: &Model, path: impl AsRef<Path>) -> Result<Vec<String>, Error> {
+    let mut warnings = Vec::new();
+    match format(path.as_ref())?.0 {
+        Format::Json => {
+            if !model.maximize {
+                warnings.push("JSON objective_direction is a Fluxome extension. Other readers may maximize instead.".into());
+            }
+            if !model.constraints().is_empty() {
+                warnings.push("JSON constraints are a Fluxome extension. Other readers may ignore them.".into());
+            }
+        }
+        Format::Sbml => {
+            if !model.maximize && model.reactions.iter().all(|r| r.objective_coefficient == 0.0) {
+                warnings.push("SBML omits an empty objective, so its minimization direction will be lost.".into());
+            }
+        }
+        Format::Mat => mat::write_warnings(model, &mut warnings),
+    }
+    Ok(warnings)
+}
+
 /// Writes a model by file extension: `.json` (COBRA JSON), `.xml`/`.sbml`
 /// (SBML Level 3 with fbc, see [`sbml::to_string`]) or `.mat` (a compressed
 /// COBRA Toolbox MAT-file, see [`mat::to_bytes`]); a trailing `.gz` gzips it.

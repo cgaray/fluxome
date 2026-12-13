@@ -1813,7 +1813,7 @@ fn run<'a>(
         Command::Fastcc { input, out: path } => {
             let m = load(input)?;
             let kept = m.fastcc().run()?;
-            subnetwork(out, &m, &kept, path.as_deref(), "consistent")?;
+            subnetwork(out, err, &m, &kept, path.as_deref(), "consistent")?;
         }
         Command::Fastcore { input, core, out: path } => {
             let m = load(input)?;
@@ -1827,11 +1827,11 @@ fn run<'a>(
                 }
             }
             let kept = m.fastcore(&ids).run()?;
-            subnetwork(out, &m, &kept, path.as_deref(), "kept")?;
+            subnetwork(out, err, &m, &kept, path.as_deref(), "kept")?;
         }
         Command::Convert { input, out: path } => {
             let m = load(input)?;
-            fluxome::io::write(&m, path)?;
+            write_model(&m, path, err)?;
             match out.format {
                 Format::Json => writeln!(
                     out.w,
@@ -1847,10 +1847,18 @@ fn run<'a>(
     Ok(())
 }
 
+fn write_model(model: &Model, path: &Path, err: Style) -> Result<(), Error> {
+    for warning in fluxome::io::write_warnings(model, path)? {
+        eprintln!("{} {warning}", err.yellow("warning:"));
+    }
+    fluxome::io::write(model, path)
+}
+
 /// Prints the reactions a FASTCC/FASTCORE run kept and writes that
 /// subnetwork to `path` if given.
 fn subnetwork(
     out: &mut Out<impl Write>,
+    err: Style,
     m: &Model,
     kept: &[String],
     path: Option<&Path>,
@@ -1860,7 +1868,7 @@ fn subnetwork(
         let mut sub = m.clone();
         let drop: Vec<&str> = m.reactions().iter().map(|r| r.id.as_str()).filter(|id| !kept.iter().any(|k| k == id)).collect();
         sub.remove_reactions(drop)?;
-        fluxome::io::write(&sub, path)?;
+        write_model(&sub, path, err)?;
     }
     match out.format {
         Format::Json => writeln!(out.w, "{}", json!({ what: kept, "reactions": m.num_reactions() }))?,
