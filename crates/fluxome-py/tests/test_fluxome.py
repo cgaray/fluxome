@@ -90,12 +90,14 @@ def test_missing_file_and_bad_extension(tmp_path):
         fluxome.read(tmp_path / "m.txt")
 
 
-@pytest.mark.parametrize("ext", ["json", "xml"])
+@pytest.mark.parametrize("ext", ["json", "json.gz", "xml", "xml.gz", "mat", "mat.gz"])
 def test_write_round_trip(model, tmp_path, ext):
     path = tmp_path / f"model.{ext}"
+    model.objective_direction = "min"
     model.reactions["PGK"].bounds = (-5, 5)
     model.write(path)
     back = fluxome.read(path)
+    assert back.objective_direction == "min"
     assert back.reactions.ids() == model.reactions.ids()
     assert back.reactions["PGK"].bounds == (-5.0, 5.0)
     assert back.reactions["PFK"].gene_rule == model.reactions["PFK"].gene_rule

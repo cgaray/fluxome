@@ -10,16 +10,19 @@ fluxome::write(&model, "model.mat")?;                            // COBRA Toolbo
 
 `fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, `.xml` or `.sbml` for SBML, and `.mat` for COBRA Toolbox MATLAB files. A trailing `.gz` (BiGG's `iML1515.xml.gz`) means the file is gzipped, for reading and writing. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text. For MATLAB files, the bytes go to `io::mat::parse_with`, and `io::mat::to_bytes` gives them.
 
+Charges must be whole numbers from −2,147,483,648 to 2,147,483,647. Fluxome rejects fractional and out-of-range charges. In MAT files, NaN means the charge is missing.
+
 ## COBRA JSON
 
 This is the format of cobrapy's `save_json_model` and of the [BiGG](http://bigg.ucsd.edu) downloads. fluxome reads and writes it.
 
-- **Objective:** the format has no objective sense, so models are read as maximizing.
+- **Objective direction** defaults to maximization. For minimization, Fluxome writes `"objective_direction": "min"`. Other tools may reject this extension or ignore it and maximize instead. Use SBML or MAT to exchange a minimization model with other tools.
+- **Duplicate keys** in compartments, coefficient maps, annotations and notes cause a read error. Each key must occur only once in its map.
 - **Metabolites:** a metabolite that reactions use but the file doesn't list is added, in order of first use.
 - **Annotations:** values may be a string or a list of strings.
 - **Notes** of reactions, metabolites and genes (BiGG's `original_bigg_ids`) are kept as text or lists of text; other JSON values are kept as their JSON text.
 - **Order:** the order of metabolites within each reaction is kept, so a model survives a round trip unchanged.
-- **Extension:** fluxome adds a top-level `constraints` list ([Extra constraints](constraints.md#in-files)) when the model has constraints. It is omitted otherwise, so such a file is plain cobrapy JSON.
+- **Extension:** fluxome adds a top-level `constraints` list ([Extra constraints](constraints.md#in-files)) when the model has constraints. It is omitted otherwise.
 
 ## SBML
 
@@ -51,6 +54,8 @@ Where a file has both, the fbc and groups data win.
 Units, rules, events, initial assignments and kinetic laws (apart from the COBRA parameters) are ignored.
 
 ### Writing
+
+SBML export requires at least one reaction.
 
 `write_sbml` writes SBML Level 3 Version 1 with fbc version 2 (`fbc:strict="true"`), as cobrapy and BiGG do:
 
@@ -129,9 +134,11 @@ for w in &read.warnings {
 - **`b` and `csense`** are checked and ignored: fluxome balances every metabolite, \(S v = 0\). A nonzero `b` or a `csense` other than `'E'` gives a warning. Extra variables (`E`, `evars`) are ignored with a warning too.
 - **Subsystems:** `subSystems` may be a cell of text or, as in Recon3D, a cell of cells. A reaction with several subsystems gets the first.
 - **Annotations:** the values of annotation fields are split at `", "`. EC numbers are split at spaces, commas and `or`. ChEBI and SBO ids that are bare numbers get their `CHEBI:` and `SBO:` prefixes. Field names are matched ignoring case, so `metChEBIID` works as well as `metCHEBIID`.
-- **Text:** ids lose surrounding spaces; names and other text are kept as written. Char data in UTF-16 and UTF-8 are both read.
+- **Text:** Cell arrays preserve spaces around IDs. Fixed-width character matrices lose their trailing padding. Char data in UTF-16 and UTF-8 are both read.
 
 ### Writing
+
+MAT export requires at least one reaction and one metabolite.
 
 `write` with a `.mat` path, `io::write_mat` and `io::mat::to_bytes` write a compressed version 7 file, as MATLAB saves by default. `io::mat::to_bytes_uncompressed` writes version 6. The file has one struct variable, named after the model id if that is a valid MATLAB name and `model` otherwise, with these fields:
 

@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use fluxome::io::mat::{self, MatOptions};
+mod common;
+
 use fluxome::{Annotation, Model, Reaction, io};
 
 const GROWTH: f64 = 0.8739215069684307;
@@ -64,48 +66,23 @@ fn mat_annotation(a: &Annotation) -> Annotation {
     a.iter().filter(|(k, _)| KNOWN.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-/// Everything equal, comparing stoichiometry by metabolite and only
-/// annotations that MAT-files have fields for; they have no notes.
+// MATLAB only carries the annotation namespaces above, and no notes.
 fn assert_same(a: &Model, b: &Model) {
-    assert_eq!((&a.id, &a.name, a.maximize), (&b.id, &b.name, b.maximize));
-    assert_eq!(a.compartments(), b.compartments());
-    assert_eq!(a.num_metabolites(), b.num_metabolites());
-    for (x, y) in a.metabolites().iter().zip(b.metabolites()) {
-        let mut x = x.clone();
+    let mut expected = a.clone();
+    for x in expected.metabolites_mut().iter_mut() {
         x.annotation = mat_annotation(&x.annotation);
         x.notes.clear();
-        assert_eq!(&x, y, "{}", x.id);
     }
-    assert_eq!(a.num_genes(), b.num_genes());
-    for (x, y) in a.genes().iter().zip(b.genes()) {
-        // genes have no SBO field
-        let mut annotation = mat_annotation(&x.annotation);
-        annotation.remove("sbo");
-        assert_eq!((&x.id, &x.name, &annotation), (&y.id, &y.name, &y.annotation));
+    for x in expected.genes_mut().iter_mut() {
+        x.annotation = mat_annotation(&x.annotation);
+        x.annotation.remove("sbo");
+        x.notes.clear();
     }
-    let sorted = |r: &Reaction| {
-        let mut r = r.clone();
-        r.metabolites.sort_by_key(|&(i, _)| i);
-        r.annotation = mat_annotation(&r.annotation);
-        r.notes.clear();
-        r
-    };
-    assert_eq!(a.num_reactions(), b.num_reactions());
-    for (j, (x, y)) in a.reactions().iter().zip(b.reactions()).enumerate() {
-        let (mut x, mut y) = (sorted(x), sorted(y));
-        assert_eq!(a.gene_rule(j), b.gene_rule(j), "{}", x.id);
-        (x.gpr, y.gpr) = (None, None);
-        y.annotation = mat_annotation(&y.annotation);
-        assert_eq!(x, y);
+    for x in expected.reactions_mut().iter_mut() {
+        x.annotation = mat_annotation(&x.annotation);
+        x.notes.clear();
     }
-    let constraints = |m: &Model| {
-        let mut cs = m.constraints().to_vec();
-        for c in &mut cs {
-            c.reactions.sort_by_key(|&(j, _)| j);
-        }
-        cs
-    };
-    assert_eq!(constraints(a), constraints(b));
+    common::assert_same(&expected, b, "mat");
 }
 
 #[test]
