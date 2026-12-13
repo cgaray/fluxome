@@ -22,6 +22,9 @@ fluxome.workspace = true
 clap = { version = "4.6", features = ["derive", "env"] }
 serde_json = "1"
 clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
+indicatif = { version = "0.18", default-features = false }
+comfy-table = { version = "8", default-features = false, features = ["custom_styling"] }
+csv = "1.4"
 
 [features]
 # The HiGHS LP solver (`--solver highs`); needs cmake and a C++ compiler.

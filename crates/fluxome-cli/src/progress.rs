@@ -1,76 +1,54 @@
-//! A line on stderr, in a terminal, showing how far a long analysis has
-//! come: from a second into the run until the first output is written.
+//! Show progress on a terminal until the first output or the end of the command.
+use std::io::{IsTerminal, Write};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
-use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use indicatif::{ProgressBar, ProgressStyle};
 
 use crate::style::Style;
 
-const CLEAR: &str = "\r\x1b[2K";
-
-pub struct Progress {
-    /// Whether the line is on screen; held while drawing or clearing it.
-    shown: Mutex<bool>,
-    stopped: AtomicBool,
+pub struct Quiet<W> {
+    w: W,
+    worker: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
 }
 
-impl Progress {
-    pub fn start(style: Style) -> Arc<Progress> {
-        let p = Arc::new(Progress { shown: Mutex::new(false), stopped: AtomicBool::new(false) });
-        let q = Arc::clone(&p);
-        let started = Instant::now();
-        std::thread::spawn(move || {
-            while !q.stopped.load(Relaxed) {
-                std::thread::sleep(Duration::from_millis(100));
-                if started.elapsed() < Duration::from_secs(1) {
-                    continue;
-                }
-                let line = match fluxome::progress::get() {
-                    Some((done, total)) if total > 0 => {
-                        Some(style.dim(&format!("  {done} of {total} ({}%)", 100 * done / total)))
+impl<W> Quiet<W> {
+    pub fn new(w: W, style: Style) -> Self {
+        let worker = std::io::stderr().is_terminal().then(|| {
+            let (stop, rx) = mpsc::channel();
+            let handle = thread::spawn(move || {
+                let mut delay = Duration::from_secs(1);
+                let mut bar: Option<ProgressBar> = None;
+                while rx.recv_timeout(delay) == Err(RecvTimeoutError::Timeout) {
+                    delay = Duration::from_millis(100);
+                    if let Some((done, total)) = fluxome::progress::get().filter(|&(_, total)| total > 0) {
+                        let p = bar.get_or_insert_with(|| {
+                            ProgressBar::new_spinner().with_style(ProgressStyle::with_template("{msg}").unwrap())
+                        });
+                        p.set_message(style.dim(&format!("  {done} of {total} ({}%)", 100 * done / total)));
+                    } else {
+                        // Indicatif clears the line when the last handle drops.
+                        bar = None;
                     }
-                    _ => None,
-                };
-                let mut shown = q.shown.lock().unwrap_or_else(|e| e.into_inner());
-                if q.stopped.load(Relaxed) {
-                    break;
                 }
-                match &line {
-                    Some(line) => eprint!("{CLEAR}{line}"),
-                    None if *shown => eprint!("{CLEAR}"),
-                    None => continue,
-                }
-                let _ = std::io::stderr().flush();
-                *shown = line.is_some();
-            }
+            });
+            (stop, handle)
         });
-        p
+        Self { w, worker }
     }
 
-    /// Clears the line for good.
-    pub fn stop(&self) {
-        let mut shown = self.shown.lock().unwrap_or_else(|e| e.into_inner());
-        self.stopped.store(true, Relaxed);
-        if *shown {
-            eprint!("{CLEAR}");
-            *shown = false;
+    pub fn stop(&mut self) {
+        if let Some((stop, handle)) = self.worker.take() {
+            drop(stop);
+            let _ = handle.join();
         }
     }
-}
-
-/// A writer that stops the progress line before its first write.
-pub struct Quiet<W> {
-    pub w: W,
-    pub progress: Option<Arc<Progress>>,
 }
 
 impl<W: Write> Write for Quiet<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if let Some(p) = self.progress.take() {
-            p.stop();
-        }
+        self.stop();
         self.w.write(buf)
     }
 

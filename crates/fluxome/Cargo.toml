@@ -15,11 +15,13 @@ categories = ["science"]
 feasible.workspace = true
 # MAT-file compression; the pure-Rust backend (miniz_oxide)
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+indexmap = "2"
 quick-xml = "0.42"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tempfile = { version = "3.20", default-features = false }
+strsim = "0.11"
 thiserror = "2"
 highs-sys = { version = "1.15", optional = true }
 

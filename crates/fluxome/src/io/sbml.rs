@@ -29,8 +29,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::{Reader, XmlVersion};
+use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer, XmlVersion};
 
 use crate::gpr::{Expr, Gpr};
 use crate::{Annotation, Compartment, Constraint, Error, Gene, Metabolite, Model, Note, Notes, Reaction};
@@ -208,8 +208,17 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     let mut gpr_stack: Vec<(bool, Vec<Expr>)> = Vec::new();
     let mut in_gpa = false;
 
+    // quick-xml checks matching end tags but allows EOF inside an open element.
+    let mut depth = 0usize;
     loop {
         let event = reader.read_event().map_err(sbml_error)?;
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            Event::Eof if depth != 0 => return Err(sbml_error("unexpected end of XML inside an element")),
+            Event::Eof => break,
+            _ => {}
+        }
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let empty = matches!(event, Event::Empty(_));
@@ -427,7 +436,6 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                 }
                 _ => {}
             },
-            Event::Eof => break,
             _ => {}
         }
     }
@@ -745,26 +753,6 @@ fn sid(prefix: &str, id: &str) -> String {
     if decode(&out[prefix.len()..]) == id { out } else { escape(true) }
 }
 
-/// Escapes text for an XML attribute value.
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            // kept through attribute-value normalization
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 /// A number as SBML writes it: `INF`/`-INF` for infinities, else the
 /// shortest form that reads back exactly.
 fn num(x: f64) -> String {
@@ -779,41 +767,28 @@ fn num(x: f64) -> String {
 }
 
 /// An indented XML writer. Attributes with empty values are left out.
-struct Xml {
-    out: String,
-    depth: usize,
-}
+struct Xml(Writer<Vec<u8>>);
 
 impl Xml {
-    fn tag(&mut self, name: &str, attrs: &[(&str, &str)], close: &str) {
-        self.out.push_str(&"  ".repeat(self.depth));
-        self.out.push('<');
-        self.out.push_str(name);
-        for (k, v) in attrs.iter().filter(|(_, v)| !v.is_empty()) {
-            self.out.push_str(&format!(" {k}=\"{}\"", esc(v)));
-        }
-        self.out.push_str(close);
-        self.out.push('\n');
+    fn event(&mut self, event: Event<'_>) {
+        self.0.write_event(event).expect("writing to a Vec cannot fail");
     }
 
     fn start(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        self.tag(name, attrs, ">");
-        self.depth += 1;
+        self.open(name, attrs, true);
     }
 
     fn empty(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        self.tag(name, attrs, "/>");
+        self.open(name, attrs, false);
     }
 
-    /// An element that is empty when `children` is false.
     fn open(&mut self, name: &str, attrs: &[(&str, &str)], children: bool) {
-        if children { self.start(name, attrs) } else { self.empty(name, attrs) }
+        let tag = BytesStart::new(name).with_attributes(attrs.iter().copied().filter(|(_, v)| !v.is_empty()));
+        self.event(if children { Event::Start(tag) } else { Event::Empty(tag) });
     }
 
     fn end(&mut self, name: &str) {
-        self.depth -= 1;
-        self.out.push_str(&"  ".repeat(self.depth));
-        self.out.push_str(&format!("</{name}>\n"));
+        self.event(Event::End(BytesEnd::new(name)));
     }
 
     /// Notes as XHTML paragraphs `key: value`, as cobrapy writes them.
@@ -824,10 +799,10 @@ impl Xml {
         self.start("notes", &[]);
         self.start("html", &[("xmlns", "http://www.w3.org/1999/xhtml")]);
         for (key, note) in notes {
-            self.out.push_str(&"  ".repeat(self.depth));
-            // text needs only &, < and > escaped
-            let text = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-            self.out.push_str(&format!("<p>{}: {}</p>\n", text(key), text(&note_text(note))));
+            self.start("p", &[]);
+            let text = format!("{key}: {}", note_text(note));
+            self.event(Event::Text(BytesText::from_escaped(quick_xml::escape::partial_escape(text))));
+            self.end("p");
         }
         self.end("html");
         self.end("notes");
@@ -987,7 +962,8 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
 
     let constraints = !model.constraints.is_empty();
     let groups = !subsystems.is_empty();
-    let mut x = Xml { out: String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"), depth: 0 };
+    let mut x = Xml(Writer::new_with_indent(Vec::new(), b' ', 2));
+    x.event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)));
     x.start(
         "sbml",
         &[
@@ -1191,7 +1167,9 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
 
     x.end("model");
     x.end("sbml");
-    Ok(x.out)
+    let mut bytes = x.0.into_inner();
+    bytes.push(b'\n');
+    Ok(String::from_utf8(bytes).expect("XML was written from UTF-8 strings"))
 }
 
 fn write_gpr(x: &mut Xml, gpr: &Gpr, gene_ids: &[String]) {
@@ -1240,6 +1218,12 @@ mod tests {
         assert_eq!(num(f64::NEG_INFINITY), "-INF");
         assert_eq!(num(-1000.0), "-1000");
         assert_eq!(num(1e300).parse::<f64>().unwrap(), 1e300);
-        assert_eq!(esc("a<&>\"'\n"), "a&lt;&amp;&gt;&quot;&apos;&#10;");
+    }
+
+    #[test]
+    fn xml_attributes_preserve_whitespace_and_omit_empty_values() {
+        let mut x = Xml(Writer::new_with_indent(Vec::new(), b' ', 2));
+        x.empty("item", &[("name", "a<&>\"'\n\r\t"), ("empty", "")]);
+        assert_eq!(x.0.into_inner(), br#"<item name="a&lt;&amp;&gt;&quot;&apos;&#10;&#13;&#9;"/>"#);
     }
 }
