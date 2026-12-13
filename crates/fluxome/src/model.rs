@@ -163,7 +163,7 @@ impl Model {
 
     /// The metabolites, to change their fields; see [`Model::reactions_mut`].
     pub fn metabolites_mut(&mut self) -> ItemsMut<'_, Metabolite> {
-        ItemsMut { items: &mut self.metabolites, ids: &mut self.met_ids }
+        ItemsMut { items: &mut self.metabolites, ids: &mut self.met_ids, id_mut: |item| &mut item.id }
     }
 
     /// The reactions, to change their fields: names, bounds, annotations,
@@ -176,17 +176,17 @@ impl Model {
     ///
     /// When dropped, if two reactions have the same id.
     pub fn reactions_mut(&mut self) -> ItemsMut<'_, Reaction> {
-        ItemsMut { items: &mut self.reactions, ids: &mut self.rxn_ids }
+        ItemsMut { items: &mut self.reactions, ids: &mut self.rxn_ids, id_mut: |item| &mut item.id }
     }
 
     /// The genes, to change their fields; see [`Model::reactions_mut`].
     pub fn genes_mut(&mut self) -> ItemsMut<'_, Gene> {
-        ItemsMut { items: &mut self.genes, ids: &mut self.gene_ids }
+        ItemsMut { items: &mut self.genes, ids: &mut self.gene_ids, id_mut: |item| &mut item.id }
     }
 
     /// The constraints, to change their fields; see [`Model::reactions_mut`].
     pub fn constraints_mut(&mut self) -> ItemsMut<'_, Constraint> {
-        ItemsMut { items: &mut self.constraints, ids: &mut self.constraint_ids }
+        ItemsMut { items: &mut self.constraints, ids: &mut self.constraint_ids, id_mut: |item| &mut item.id }
     }
 
     /// Sets a reaction's flux bounds: `0.0..=10.0`, `..=5.0`, `-1000.0..`,
@@ -488,10 +488,13 @@ identified!(Metabolite, Reaction, Gene, Constraint);
 
 /// A model's metabolites, reactions, genes or constraints, to change their
 /// fields: a slice (see [`Model::reactions_mut`]). When dropped, it brings the
-/// model's index of ids up to date.
+/// model's index of ids up to date. Duplicate ids cause a panic. On a
+/// duplicate or during panic unwinding, the original ids are restored by
+/// position. Other field edits and changes to item order are not undone.
 pub struct ItemsMut<'a, T: Identified> {
     items: &'a mut Vec<T>,
     ids: &'a mut Ids,
+    id_mut: fn(&mut T) -> &mut String,
 }
 
 impl<T: Identified> std::ops::Deref for ItemsMut<'_, T> {
@@ -507,18 +510,36 @@ impl<T: Identified> std::ops::DerefMut for ItemsMut<'_, T> {
     }
 }
 
+impl<T: Identified> ItemsMut<'_, T> {
+    fn restore_ids(&mut self) {
+        for (item, original) in self.items.iter_mut().zip(self.ids.iter()) {
+            let id = (self.id_mut)(item);
+            if id != original {
+                original.clone_into(id);
+            }
+        }
+    }
+}
+
 impl<T: Identified> Drop for ItemsMut<'_, T> {
     fn drop(&mut self) {
         if self.items.iter().enumerate().all(|(i, x)| self.ids.id(i) == x.id()) {
             return;
         }
-        let ids = Ids::from_iter(self.ids.kind(), self.items.iter().map(Identified::id));
-        if ids.len() < self.items.len() && !std::thread::panicking() {
-            let mut seen = std::collections::HashSet::new();
-            let twice = self.items.iter().map(Identified::id).find(|id| !seen.insert(*id)).unwrap_or_default();
-            panic!("two {}s have the id {twice:?}", self.ids.kind());
+        if std::thread::panicking() {
+            self.restore_ids();
+            return;
         }
-        *self.ids = ids;
+        // The old index doubles as the rollback record until every id is unique.
+        let mut next = Ids::new(self.ids.kind());
+        for item in self.items.iter() {
+            if next.push(item.id()).is_none() {
+                let duplicate = item.id().to_owned();
+                self.restore_ids();
+                panic!("two {}s have the id {duplicate:?}", self.ids.kind());
+            }
+        }
+        *self.ids = next;
     }
 }
 
@@ -557,4 +578,40 @@ fn normalize(mut terms: Vec<(usize, f64)>) -> Vec<(usize, f64)> {
     }
     out.retain(|(_, c)| *c != 0.0);
     out
+}
+
+#[cfg(test)]
+mod id_edit_tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[test]
+    fn failed_edits_restore_ids_and_keep_the_original_panic() {
+        let mut model = Model::default();
+        for id in ["a", "b", "c"] {
+            model.add_gene(Gene { id: id.into(), ..Default::default() }).unwrap();
+        }
+        for (new_id, interrupted) in [("a", false), ("a", true), ("d", true)] {
+            let error = catch_unwind(AssertUnwindSafe(|| {
+                let mut items = model.genes_mut();
+                items[2].id = "other".into();
+                items[1].id = new_id.into();
+                if interrupted {
+                    panic!("interrupted");
+                }
+            }))
+            .unwrap_err();
+            if interrupted {
+                assert_eq!(error.downcast_ref::<&str>(), Some(&"interrupted"));
+            }
+            for (i, id) in ["a", "b", "c"].into_iter().enumerate() {
+                assert_eq!(model.genes()[i].id, id);
+                assert_eq!(model.gene_ids().id(i), id);
+                assert_eq!(model.gene_index(id), Some(i));
+            }
+        }
+        model.genes_mut().swap(0, 2);
+        assert_eq!(model.gene_index("a"), Some(2));
+        assert_eq!(model.gene_index("c"), Some(0));
+    }
 }
