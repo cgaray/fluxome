@@ -1,6 +1,8 @@
 //! Analyses on BiGG's e_coli_core (tests/data, as downloaded from BiGG) and
 //! small hand-checked networks. Reference values are cobrapy's.
 
+mod common;
+
 use std::path::Path;
 
 use fluxome::{Error, Model, Reaction, io};
@@ -48,9 +50,7 @@ fn reads_json_and_sbml_alike() {
 fn json_round_trip() {
     let m = ecoli("json");
     let back = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
-    assert_eq!(back.reactions(), m.reactions());
-    assert_eq!(back.metabolites(), m.metabolites());
-    assert_eq!(back.genes(), m.genes());
+    common::assert_same(&m, &back, "json");
 }
 
 /// Numbers read exactly (as Python's json does), so that a model written and

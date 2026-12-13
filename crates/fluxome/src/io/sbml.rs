@@ -232,15 +232,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                         .push(Compartment { id: attr(e, "id")?.unwrap_or_default(), name: attr(e, "name")?.unwrap_or_default() }),
                     "species" => {
                         let id = attr(e, "id")?.ok_or_else(|| sbml_error("species without id"))?;
-                        let charge = match attr(e, "fbc:charge")?.or(attr(e, "charge")?) {
-                            Some(c) => Some(
-                                c.trim()
-                                    .parse::<f64>()
-                                    .map_err(|_| sbml_error(format!("species {id}: bad charge {c:?}")))?
-                                    .round() as i32,
-                            ),
-                            None => None,
-                        };
+                        let charge = attr(e, "fbc:charge")?.or(attr(e, "charge")?).map(|c| parse_charge(&id, &c)).transpose()?;
                         let mut s = RawSpecies {
                             metabolite: Metabolite {
                                 name: attr(e, "name")?.unwrap_or_default(),
@@ -428,7 +420,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                     }
                 }
                 name if in_notes => {
-                    note_line(&line, owner, &mut species, &mut reactions, &mut genes, &mut warnings);
+                    note_line(&line, owner, &mut species, &mut reactions, &mut genes)?;
                     line.clear();
                     if name == "notes" {
                         in_notes = false;
@@ -635,6 +627,11 @@ fn clean_ids<'a>(
         .collect()
 }
 
+fn parse_charge(id: &str, text: &str) -> Result<i32, Error> {
+    let value = text.trim().parse().map_err(|_| sbml_error(format!("species {id}: bad charge {text:?}")))?;
+    super::charge(id, value)
+}
+
 /// Handles one paragraph of notes text.
 fn note_line(
     line: &str,
@@ -642,10 +639,9 @@ fn note_line(
     species: &mut [RawSpecies],
     reactions: &mut [RawReaction],
     genes: &mut [Gene],
-    warnings: &mut Vec<String>,
-) {
+) -> Result<(), Error> {
     let Some((name, value)) = line.trim().split_once(':') else {
-        return;
+        return Ok(());
     };
     let key = name.trim().to_ascii_uppercase().replace(' ', "_");
     let value = value.trim();
@@ -673,10 +669,7 @@ fn note_line(
                 && s.metabolite.charge.is_none()
                 && !value.is_empty()
             {
-                match value.parse::<f64>() {
-                    Ok(c) => s.metabolite.charge = Some(c.round() as i32),
-                    Err(_) => warnings.push(format!("species {}: bad charge {value:?}", s.metabolite.id)),
-                }
+                s.metabolite.charge = Some(parse_charge(&s.metabolite.id, value)?);
             }
         }
         // the keys above are model fields; anything else is a note
@@ -692,6 +685,7 @@ fn note_line(
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// A note's value: a list written as `["a", "b"]` (as fluxome writes one) or
@@ -908,6 +902,9 @@ impl Params {
 /// `"sbo"` annotation as `sboTerm`. Species compartments missing from
 /// [`Model::compartments`] are added to the file's compartments.
 pub fn to_string(model: &Model) -> Result<String, Error> {
+    if model.reactions.is_empty() {
+        return Err(sbml_error("SBML export requires at least one reaction"));
+    }
     let met_ids: Vec<String> = model.metabolites.iter().map(|m| sid("M_", &m.id)).collect();
     let rxn_ids: Vec<String> = model.reactions.iter().map(|r| sid("R_", &r.id)).collect();
     let gene_ids: Vec<String> = model.genes.iter().map(|g| sid("G_", &g.id)).collect();

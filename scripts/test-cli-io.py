@@ -18,7 +18,7 @@ cli = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     source = root / "input.json"
-    source.write_text('{"id":"test","metabolites":[],"reactions":[],"genes":[]}')
+    source.write_text('{"id":"test","metabolites":[{"id":"v"}],"reactions":[{"id":"x","metabolites":{"v":1}}],"genes":[]}')
     for suffix in ("json", "json.gz", "xml", "mat"):
         dest = root / f"output.{suffix}"
         subprocess.run([cli, "convert", source, dest], check=True)

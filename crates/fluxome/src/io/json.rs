@@ -1,12 +1,13 @@
 //! COBRA JSON, as written by cobrapy's `save_json_model` and served by BiGG.
 //!
-//! The format has no objective direction; models are read as maximizing.
+//! Missing objective direction means maximize. For minimization Fluxome
+//! writes the extension `"objective_direction": "min"`.
 //! Metabolites used by reactions but not listed are added in order of use.
 //!
 //! Extension: [`crate::Constraint`]s are kept in a top-level `constraints`
 //! list (`id`, `name`, `reactions` as `{reaction id: coefficient}`,
 //! `lower_bound`, `upper_bound`; missing bounds are infinite). It is omitted
-//! when a model has none, so such files stay plain cobrapy JSON.
+//! when a model has none.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -14,14 +15,55 @@ use serde_json::{Map, Value};
 use crate::model::{Annotation, Note, Notes};
 use crate::{Compartment, Constraint, Error, Gene, Metabolite, Model, Reaction};
 
+#[derive(Default, Deserialize, Serialize)]
+enum Direction {
+    #[default]
+    #[serde(rename = "max", alias = "maximize")]
+    Max,
+    #[serde(rename = "min", alias = "minimize")]
+    Min,
+}
+
+impl Direction {
+    fn is_max(&self) -> bool {
+        matches!(self, Self::Max)
+    }
+}
+
+// A normal JSON map silently overwrites earlier values for the same key.
+fn unique_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Map<String, Value>, D::Error> {
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = Map<String, Value>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with unique keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+            let mut map = Map::new();
+            while let Some(key) = input.next_key::<String>()? {
+                if map.contains_key(&key) {
+                    return Err(serde::de::Error::custom(format!("duplicate key {key:?}")));
+                }
+                map.insert(key, input.next_value()?);
+            }
+            Ok(map)
+        }
+    }
+    d.deserialize_map(Unique)
+}
+
 #[derive(Deserialize, Serialize)]
 struct JsonModel {
     #[serde(default)]
     id: String,
     #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_map")]
     compartments: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Direction::is_max")]
+    objective_direction: Direction,
     #[serde(default)]
     metabolites: Vec<JsonMetabolite>,
     reactions: Vec<JsonReaction>,
@@ -38,6 +80,7 @@ struct JsonConstraint {
     id: String,
     #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     name: String,
+    #[serde(deserialize_with = "unique_map")]
     reactions: Map<String, Value>,
     #[serde(default = "neg_inf", with = "infinite")]
     lower_bound: f64,
@@ -104,9 +147,9 @@ struct JsonMetabolite {
     formula: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charge: Option<f64>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     notes: Map<String, Value>,
 }
 
@@ -115,7 +158,7 @@ struct JsonReaction {
     id: String,
     #[serde(default, deserialize_with = "text")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_map")]
     metabolites: Map<String, Value>,
     #[serde(default, with = "infinite")]
     lower_bound: f64,
@@ -127,9 +170,9 @@ struct JsonReaction {
     objective_coefficient: f64,
     #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     subsystem: String,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     notes: Map<String, Value>,
 }
 
@@ -138,9 +181,9 @@ struct JsonGene {
     id: String,
     #[serde(default, deserialize_with = "text")]
     name: String,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     notes: Map<String, Value>,
 }
 
@@ -219,6 +262,7 @@ pub fn parse(text: &str) -> Result<Model, Error> {
     let json: JsonModel = serde_json::from_str(text)?;
     let mut model = Model::new(json.id);
     model.name = json.name;
+    model.maximize = json.objective_direction.is_max();
     model.compartments = json
         .compartments
         .into_iter()
@@ -226,11 +270,11 @@ pub fn parse(text: &str) -> Result<Model, Error> {
         .collect();
     for m in json.metabolites {
         model.add_metabolite(Metabolite {
+            charge: m.charge.map(|c| super::charge(&m.id, c)).transpose()?,
             id: m.id,
             name: m.name,
             compartment: m.compartment,
             formula: m.formula.filter(|f| !f.is_empty()),
-            charge: m.charge.map(|c| c.round() as i32),
             annotation: annotation_from(m.annotation),
             notes: notes_from(m.notes),
         })?;
@@ -281,6 +325,7 @@ pub fn parse(text: &str) -> Result<Model, Error> {
 
 pub fn to_string(model: &Model) -> Result<String, Error> {
     let json = JsonModel {
+        objective_direction: if model.maximize { Direction::Max } else { Direction::Min },
         id: model.id.clone(),
         name: model.name.clone(),
         compartments: model.compartments.iter().map(|c| (c.id.clone(), Value::String(c.name.clone()))).collect(),

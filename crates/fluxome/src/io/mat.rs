@@ -369,11 +369,6 @@ fn decode(units: impl Iterator<Item = u32>, utf16: bool) -> String {
     }
 }
 
-/// Ids without surrounding whitespace.
-fn trim(ids: Vec<String>) -> Vec<String> {
-    ids.into_iter().map(|s| if s.trim() == s { s } else { s.trim().to_string() }).collect()
-}
-
 fn number_text(x: f64) -> String {
     if x.is_nan() {
         String::new()
@@ -714,7 +709,7 @@ pub fn parse_with(bytes: &[u8], options: &MatOptions) -> Result<MatRead, Error> 
 
 fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Model, Error> {
     let text_list = |name: &str| -> Result<Vec<String>, Error> {
-        f.required(name)?.texts().map(trim).ok_or_else(|| mat_error(format!("{name} isn't a list of text")))
+        f.required(name)?.texts().ok_or_else(|| mat_error(format!("{name} isn't a list of text")))
     };
     let rxn_ids = text_list("rxns")?;
     let raw_met_ids = text_list("mets")?;
@@ -749,7 +744,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
     }
 
     // compartments
-    let comps = f.get("comps").and_then(Value::texts).map(trim);
+    let comps = f.get("comps").and_then(Value::texts);
     let met_comps = if comps.is_some() { f.numbers("metComps", m) } else { None };
     let comps = comps.unwrap_or_default();
     let comp_names = f.texts("compNames", comps.len()).unwrap_or_else(|| vec![String::new(); comps.len()]);
@@ -780,18 +775,18 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
     let annotations = read_annotations(f, MET_ANNOTATIONS, m);
     for (i, (id, annotation)) in met_ids.into_iter().zip(annotations).enumerate() {
         model.add_metabolite(Metabolite {
+            charge: charges.as_ref().map(|x| x[i]).filter(|x| !x.is_nan()).map(|c| super::charge(&id, c)).transpose()?,
             id,
             name: names.as_ref().map(|x| x[i].clone()).unwrap_or_default(),
             compartment: std::mem::take(&mut met_compartment[i]),
             formula: formulas.as_ref().map(|x| x[i].clone()).filter(|x| !x.is_empty()),
-            charge: charges.as_ref().map(|x| x[i]).filter(|x| x.is_finite()).map(|x| x.round() as i32),
             annotation,
             notes: Default::default(),
         })?;
     }
 
     // genes
-    let genes = trim(f.get("genes").and_then(Value::texts).unwrap_or_default());
+    let genes = f.get("genes").and_then(Value::texts).unwrap_or_default();
     let gene_names = f.texts("geneNames", genes.len());
     let annotations = read_annotations(f, GENE_ANNOTATIONS, genes.len());
     for (i, (id, annotation)) in genes.iter().zip(annotations).enumerate() {
@@ -914,7 +909,7 @@ fn coupling(f: &mut Fields, model: &mut Model) -> Result<(), Error> {
             vec!['L'; k]
         }
     };
-    let ids = f.texts("ctrs", k).map(trim).unwrap_or_else(|| (1..=k).map(|i| format!("C{i}")).collect());
+    let ids = f.texts("ctrs", k).unwrap_or_else(|| (1..=k).map(|i| format!("C{i}")).collect());
     let names = f.texts("ctrNames", k);
     let mut constraints: Vec<Constraint> = Vec::with_capacity(k);
     for (i, reactions) in rows.into_iter().enumerate() {
@@ -1204,6 +1199,9 @@ fn to_struct(model: &Model) -> Out {
 }
 
 fn write(model: &Model, compress: bool) -> Result<Vec<u8>, Error> {
+    if model.reactions.is_empty() || model.metabolites.is_empty() {
+        return Err(mat_error("MAT export requires at least one reaction and one metabolite"));
+    }
     let mut out = format!("MATLAB 5.0 MAT-file, written by fluxome {}", env!("CARGO_PKG_VERSION")).into_bytes();
     out.resize(116, b' ');
     out.extend([0u8; 8]); // no subsystem data
@@ -1250,6 +1248,26 @@ mod tests {
         let genes = ["b1".to_string(), "b2".into(), "b3".into()];
         assert_eq!(rule_from_indices("x(1) | (x(2)&x(3))", &genes).unwrap(), "b1 or (b2 and b3)");
         assert!(rule_from_indices("x(4)", &genes).is_err());
+    }
+
+    #[test]
+    fn invalid_charges_are_rejected_but_nan_means_missing() {
+        let m = crate::io::json::parse(r#"{"metabolites":[{"id":"v"}],"reactions":[{"id":"x"}]}"#).unwrap();
+        let mut vars = variables(&to_bytes(&m).unwrap()).unwrap();
+        let Value::Struct { fields } = &mut vars[0].1 else { unreachable!() };
+        for value in [0.5, 2147483648.0, f64::INFINITY, f64::NAN] {
+            let (_, Value::Numeric { data, .. }) = fields.iter_mut().find(|(k, _)| k == "metCharges").unwrap() else {
+                unreachable!()
+            };
+            data[0] = value;
+            let mut input = Fields { fields, warnings: vec![] };
+            let result = build(&mut input, None, &MatOptions::default());
+            if value.is_nan() {
+                assert_eq!(result.unwrap().metabolites[0].charge, None);
+            } else {
+                assert!(result.unwrap_err().to_string().contains("charge"));
+            }
+        }
     }
 
     #[test]

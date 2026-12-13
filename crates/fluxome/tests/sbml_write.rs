@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use fluxome::{Model, Reaction, io};
+mod common;
+
+use fluxome::{Model, io};
 
 fn ecoli(ext: &str) -> Model {
     fluxome::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/e_coli_core.{ext}"))).unwrap()
@@ -31,25 +33,6 @@ impl Drop for Temp {
     }
 }
 
-/// Everything equal, except that SBML lists a reaction's substrates before
-/// its products, so stoichiometry is compared by metabolite.
-fn assert_same(a: &Model, b: &Model) {
-    assert_eq!((&a.id, &a.name, a.maximize), (&b.id, &b.name, b.maximize));
-    assert_eq!(a.compartments(), b.compartments());
-    assert_eq!(a.metabolites(), b.metabolites());
-    assert_eq!(a.genes(), b.genes());
-    assert_eq!(a.constraints(), b.constraints());
-    assert_eq!(a.num_reactions(), b.num_reactions());
-    let sorted = |r: &Reaction| {
-        let mut r = r.clone();
-        r.metabolites.sort_by_key(|&(i, _)| i);
-        r
-    };
-    for (x, y) in a.reactions().iter().zip(b.reactions()) {
-        assert_eq!(sorted(x), sorted(y), "{}", x.id);
-    }
-}
-
 #[test]
 fn ecoli_json_round_trip() {
     let mut m = ecoli("json");
@@ -61,7 +44,7 @@ fn ecoli_json_round_trip() {
     assert!(m.genes().iter().any(|g| !g.annotation.is_empty()));
 
     let back = round_trip(&m);
-    assert_same(&m, &back);
+    common::assert_same(&m, &back, "xml");
     assert_eq!(back.require_reaction("PFK").map(|j| back.gene_rule(j)).unwrap(), m.gene_rule(m.require_reaction("PFK").unwrap()));
 
     let (a, b) = (m.fba().unwrap(), back.fba().unwrap());
@@ -74,7 +57,7 @@ fn ecoli_json_round_trip() {
 fn ecoli_sbml_round_trip() {
     let m = ecoli("xml");
     let back = round_trip(&m);
-    assert_same(&m, &back);
+    common::assert_same(&m, &back, "xml");
     assert!((m.fba().unwrap().objective - back.fba().unwrap().objective).abs() < 1e-9);
 }
 
@@ -146,7 +129,7 @@ fn awkward_models_round_trip() {
     assert_eq!(back.compartments().len(), 2);
     assert_eq!(back.compartments()[1].id, "e-x");
     m.compartments_mut().push(fluxome::Compartment { id: "e-x".into(), name: String::new() });
-    assert_same(&m, &back);
+    common::assert_same(&m, &back, "xml");
 
     let (a, b) = (m.fba().unwrap(), back.fba().unwrap());
     assert_eq!(a.objective, b.objective);
@@ -160,7 +143,7 @@ fn write_picks_format_by_extension() {
         io::write(&m, &path.0).unwrap();
         let text = std::fs::read_to_string(&path.0).unwrap();
         assert_eq!(text.starts_with("<?xml"), ext != "json");
-        assert_same(&m, &fluxome::read(&path.0).unwrap());
+        common::assert_same(&m, &fluxome::read(&path.0).unwrap(), ext);
     }
     assert!(io::write(&m, &Temp::new("model.txt").0).is_err());
 }

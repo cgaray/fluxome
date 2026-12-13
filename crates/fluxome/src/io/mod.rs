@@ -15,6 +15,15 @@ use flate2::write::GzEncoder;
 
 use crate::{Error, Model};
 
+/// Accept integer-valued floats, but never round or saturate a charge.
+fn charge(id: &str, value: f64) -> Result<i32, Error> {
+    let integer = value as i32;
+    if f64::from(integer) != value {
+        return Err(Error::Model(format!("metabolite {id:?}: charge {value} must be a 32-bit integer")));
+    }
+    Ok(integer)
+}
+
 /// Reads a model by file extension: `.json`, `.xml`/`.sbml` (SBML, with the
 /// default [`sbml::SbmlOptions`]) or `.mat` (COBRA Toolbox, with the default
 /// [`mat::MatOptions`]), each optionally gzipped (`.xml.gz`).

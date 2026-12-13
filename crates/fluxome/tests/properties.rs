@@ -4,6 +4,8 @@
 //! no more flux). The fixed examples elsewhere check the numbers; these
 //! check the rules on networks nobody wrote by hand.
 
+mod common;
+
 use fluxome::{Model, Solution, io};
 use proptest::prelude::*;
 
@@ -120,54 +122,25 @@ fn assert_optimal(model: &Model, sol: &Solution) {
     }
 }
 
-/// Reactions, metabolites and genes equal, with flux bounds and
-/// coefficients compared to `TOL` (SBML and MAT store them as text or
-/// doubles, so they may not come back bit for bit).
-fn assert_same(a: &Model, b: &Model, format: &str) {
-    assert_eq!(
-        a.reaction_ids().iter().collect::<Vec<_>>(),
-        b.reaction_ids().iter().collect::<Vec<_>>(),
-        "{format}: reaction ids"
-    );
-    assert_eq!(
-        a.metabolite_ids().iter().collect::<Vec<_>>(),
-        b.metabolite_ids().iter().collect::<Vec<_>>(),
-        "{format}: metabolite ids"
-    );
-    assert_eq!(a.gene_ids().iter().collect::<Vec<_>>(), b.gene_ids().iter().collect::<Vec<_>>(), "{format}: gene ids");
-    for (x, y) in a.reactions().iter().zip(b.reactions()) {
-        assert!(
-            (x.lower_bound - y.lower_bound).abs() < TOL && (x.upper_bound - y.upper_bound).abs() < TOL,
-            "{format}: bounds of {}",
-            x.id
-        );
-        assert!((x.objective_coefficient - y.objective_coefficient).abs() < TOL, "{format}: objective of {}", x.id);
-        // in metabolite order: a matrix format (MAT) doesn't keep the
-        // order an equation listed them in
-        let sorted = |r: &fluxome::Reaction| {
-            let mut m = r.metabolites.clone();
-            m.sort_by_key(|t| t.0);
-            m
-        };
-        let (p, q) = (sorted(x), sorted(y));
-        let same = p.len() == q.len() && p.iter().zip(&q).all(|(s, t)| s.0 == t.0 && (s.1 - t.1).abs() < TOL);
-        assert!(same, "{format}: stoichiometry of {}: {p:?} vs {q:?}", x.id);
-        let j = a.reaction_index(&x.id).unwrap();
-        assert_eq!(a.gene_rule(j), b.gene_rule(j), "{format}: rule of {}", x.id);
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
 
     #[test]
-    fn files_round_trip(model in model()) {
-        let dir = std::env::temp_dir().join(format!("fluxome-props-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for ext in ["json", "xml", "mat", "json.gz"] {
-            let path = dir.join(format!("m.{ext}"));
+    fn files_round_trip(mut model in model(), maximize in any::<bool>(), charge in -10..=10i32) {
+        model.maximize = maximize;
+        model.name = "model & 界".into();
+        // Without explicit compartments, the MAT reader infers them from ID suffixes.
+        model.compartments_mut().push(fluxome::Compartment { id: "cell".into(), name: "Cell".into() });
+        for m in model.metabolites_mut().iter_mut() {
+            m.compartment = "cell".into();
+        }
+        model.metabolites_mut()[0].charge = Some(charge);
+        model.constrain("limit", [("R1", -0.5), ("R0", 1.0)], ..=3.0).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for ext in ["json", "xml", "mat", "json.gz", "xml.gz", "mat.gz"] {
+            let path = dir.path().join(format!("m.{ext}"));
             fluxome::write(&model, &path).unwrap();
-            assert_same(&model, &fluxome::read(&path).unwrap(), ext);
+            common::assert_same(&model, &fluxome::read(&path).unwrap(), ext);
         }
     }
 
