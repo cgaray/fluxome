@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use fluxome::{Error, Solver, Status};
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyFileNotFoundError, PyKeyError, PyOSError, PyUserWarning, PyValueError};
+use pyo3::exceptions::{PyException, PyKeyError, PyOSError, PyPermissionError, PyUserWarning, PyValueError};
 use pyo3::prelude::*;
 
 use crate::expression::{PyExpression, PyGimme, PyImat};
@@ -43,8 +43,21 @@ pub(crate) fn to_py(e: Error) -> PyErr {
         Error::NotOptimal(Status::Infeasible) => Infeasible::new_err(msg),
         Error::NotOptimal(Status::Unbounded) => Unbounded::new_err(msg),
         Error::NotOptimal(_) | Error::Solver(_) => SolverError::new_err(msg),
-        Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => PyFileNotFoundError::new_err(msg),
-        Error::Io { .. } => PyOSError::new_err(msg),
+        Error::Io { path, source } => {
+            let code = source.raw_os_error();
+            let path = path.into_os_string();
+            // Python maps the native Windows code to errno and the appropriate subclass.
+            #[cfg(windows)]
+            if let Some(winerror) = code {
+                return PyOSError::new_err((0, source.to_string(), path, winerror));
+            }
+            let args = (code, source.to_string(), path);
+            if code.is_none() && source.kind() == std::io::ErrorKind::PermissionDenied {
+                PyPermissionError::new_err(args)
+            } else {
+                PyOSError::new_err(args)
+            }
+        }
         _ => PyValueError::new_err(msg),
     }
 }

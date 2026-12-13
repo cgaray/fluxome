@@ -203,7 +203,9 @@ $ fluxome fba e_coli_core.xml --objective ACK --json
 {"error":{"kind":"not_found","message":"no reaction \"ACK\" (did you mean \"ACKr\"?)","id":"ACK","suggestion":"ACKr"}}
 ```
 
-`kind` is `not_found` (with `id` and `suggestion`, which may be `null`), `infeasible`, `unbounded`, `usage` or `error`. The exit status tells the cases apart:
+`kind` is `not_found` (with `id` and `suggestion`, which may be `null`), `infeasible`, `unbounded`, `usage` or `error`. File I/O errors also include `path` and `os_error`. The latter is the native operating system error code or `null` when no code is available.
+
+The exit status tells the cases apart:
 
 | Status | Means |
 |---|---|

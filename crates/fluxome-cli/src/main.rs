@@ -1891,6 +1891,10 @@ fn report(e: &(dyn std::error::Error + 'static), model: Option<&Path>, s: Style)
 fn error_json(e: &(dyn std::error::Error + 'static)) -> Value {
     let fluxome = e.downcast_ref::<Error>();
     let mut o = json!({"kind": error_kind(e), "message": e.to_string()});
+    if let Some(Error::Io { path, source }) = fluxome {
+        o["path"] = json!(path.to_string_lossy());
+        o["os_error"] = json!(source.raw_os_error());
+    }
     if let Some(Error::NotFound { id, suggestion, .. }) = fluxome {
         o["id"] = json!(id);
         o["suggestion"] = json!(suggestion);

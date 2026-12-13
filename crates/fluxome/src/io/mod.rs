@@ -179,6 +179,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacement_preserves_readonly_file_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared file.json");
+        replace_file(&path, b"original").unwrap();
+        let writable = path.metadata().unwrap().permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&path, readonly).unwrap();
+        let failure = replace_file(&path, b"partial").unwrap_err();
+        assert_eq!(failure.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+
+        std::fs::set_permissions(&path, writable).unwrap();
+        replace_file(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_fails_cleanly_when_windows_denies_rename() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("locked.json");
+        std::fs::write(&path, b"original").unwrap();
+        // Allow reads and writes but deny delete sharing. This forces the
+        // final rename to fail after the temporary file has been written.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0x1 | 0x2).open(&path).unwrap();
+        assert!(replace_file(&path, b"replacement").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+
+        drop(held);
+        replace_file(&path, b"replacement").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+    }
+
+    #[test]
     fn uploads_detect_content_after_decompression_but_paths_require_an_extension() {
         let json = br#" {"id":"test","metabolites":[],"reactions":[],"genes":[]}"#;
         let mut gz = GzEncoder::new(Vec::new(), Compression::fast());

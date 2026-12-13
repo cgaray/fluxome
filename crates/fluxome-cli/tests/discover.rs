@@ -16,6 +16,18 @@ fn json(out: &Output) -> Value {
 }
 
 #[test]
+fn file_errors_include_path_and_os_code() {
+    let path = "missing file for error test.json";
+    let expected = std::fs::read(path).unwrap_err();
+    let out = fluxome(&["info", path, "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let error = &json(&out)["error"];
+    assert_eq!(error["kind"], "error");
+    assert_eq!(error["path"], path);
+    assert_eq!(error["os_error"], expected.raw_os_error().unwrap());
+}
+
+#[test]
 fn find_and_show() {
     let found = json(&fluxome(&["--json", "find", MODEL, "glucose"]));
     let ids: Vec<&str> = found["matches"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
