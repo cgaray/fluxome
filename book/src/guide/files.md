@@ -10,6 +10,8 @@ fluxome::write(&model, "model.mat")?;                            // COBRA Toolbo
 
 `fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, `.xml` or `.sbml` for SBML, and `.mat` for COBRA Toolbox MATLAB files. A trailing `.gz` (BiGG's `iML1515.xml.gz`) means the file is gzipped, for reading and writing. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text. For MATLAB files, the bytes go to `io::mat::parse_with`, and `io::mat::to_bytes` gives them.
 
+Compressed inputs have a 512 MiB expansion limit per gzip file (all members combined) and a separate 512 MiB limit across compressed MAT variables. Fluxome checks zlib checksums and rejects incomplete streams. MAT arrays can nest up to 64 levels below the top array. XML can have up to 256 open elements.
+
 ### Before converting
 
 The CLI prints export warnings to stderr. Python's `model.write(path)` issues a `UserWarning` before writing. In Rust, call `fluxome::io::write_warnings(&model, path)?` to inspect the risks before deciding whether to write. These checks cover known cases. A quiet export does not guarantee that another tool will interpret every field the same way.
