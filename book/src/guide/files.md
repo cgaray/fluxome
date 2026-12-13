@@ -65,7 +65,7 @@ Where a file has both, the fbc and groups data win.
 
 - **Subsystems:** a reaction in several partonomy groups gets the first one's name. Groups of other kinds are ignored.
 
-Units, rules, events, initial assignments and kinetic laws (apart from the COBRA parameters) are ignored.
+Units, rules, events, initial assignments and kinetic laws (apart from the COBRA parameters) are ignored. The reader warns once when it sees MathML equations outside notes or annotations, and once for model-level notes or annotations. Keep the source file if you need these fields.
 
 ### Writing
 

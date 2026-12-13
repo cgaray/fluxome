@@ -180,3 +180,15 @@ fn malformed_documents_are_rejected() {
         assert!(io::read_bytes(name, &data[..data.len() / 2]).is_err());
     }
 }
+
+#[test]
+fn unsupported_sbml_content_warns_once_per_category() {
+    let xml = r#"<sbml><model><notes><p>source</p></notes><annotation><info/></annotation>
+        <reaction id="r"><kineticLaw><math><cn>1</cn></math></kineticLaw></reaction>
+        <reaction id="s"><kineticLaw><math><cn>2</cn></math></kineticLaw></reaction>
+    </model></sbml>"#;
+    let read = io::sbml::parse_with(xml, &Default::default()).unwrap();
+    assert_eq!(read.warnings.len(), 2);
+    assert!(read.warnings.iter().any(|s| s.contains("equations")));
+    assert!(read.warnings.iter().any(|s| s.contains("model-level")));
+}

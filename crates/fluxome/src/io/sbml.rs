@@ -220,6 +220,8 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     // quick-xml checks matching end tags but allows EOF inside an open element.
     let mut depth = 0usize;
     let mut root_seen = false;
+    let mut omitted_math = false;
+    let mut omitted_metadata = false;
     loop {
         let event = reader.read_event().map_err(sbml_error)?;
         if depth == 0 {
@@ -246,8 +248,13 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let empty = matches!(event, Event::Empty(_));
+                // In a standard SBML document, direct children of model are at depth 3.
+                if !empty && depth == 3 && matches!(e.local_name().as_ref(), "notes" | "annotation") {
+                    omitted_metadata = true;
+                }
                 let sbo = attr(e, "sboTerm")?;
                 match e.local_name().as_ref() {
+                    "math" if !in_notes && !in_annotation => omitted_math = true,
                     "model" => {
                         model_id = attr(e, "id")?.unwrap_or_default();
                         model_name = attr(e, "name")?.unwrap_or_default();
@@ -457,6 +464,13 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     }
     if reactions.is_empty() {
         return Err(sbml_error("no reactions found"));
+    }
+
+    if omitted_metadata {
+        warnings.insert(0, "SBML model-level notes or annotations will be omitted.".into());
+    }
+    if omitted_math {
+        warnings.insert(0, "SBML contains equations that Fluxome ignores. Conversion will discard them.".into());
     }
 
     // ---- assemble ----------------------------------------------------------
