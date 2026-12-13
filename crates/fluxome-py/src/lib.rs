@@ -129,7 +129,7 @@ fn steadycom<'py>(
     }
     let r = py
         .detach(|| {
-            let community = fluxome::Community::new(names.iter().map(String::as_str).zip(&models))?;
+            let community = fluxome::Community::new(names.iter().map(String::as_str).zip(models.iter().map(AsRef::as_ref)))?;
             let mut sc = community.steadycom();
             if let Some(s) = solver {
                 sc = sc.solver(s);
