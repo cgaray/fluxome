@@ -85,3 +85,110 @@ fn export_warnings_follow_the_destination_and_the_data() {
     m.set_objective([("r", 1.0)], false).unwrap();
     assert!(warnings(&m, "a.sbml.gz").is_empty());
 }
+
+fn example() -> Model {
+    io::json::parse(
+        r#"{
+        "id":"fixture","compartments":{"c":"cell"},
+        "metabolites":[{"id":"x","compartment":"c"}],
+        "reactions":[{"id":"r","metabolites":{"x":1},"objective_coefficient":1}],
+        "constraints":[{"id":"q","reactions":{"r":1},"upper_bound":2}]
+    }"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn failed_edits_preserve_data_and_indexes() {
+    let mut m = example();
+    let before = io::json::to_string(&m).unwrap();
+    type Edit = fn(&mut Model) -> Result<(), fluxome::Error>;
+    let edits: &[Edit] = &[
+        |m| m.set_bounds("r", (2., 1.)),
+        |m| m.set_objective([("r", 2.), ("missing", 3.)], false),
+        |m| m.set_objective([("r", f64::NAN)], false),
+        |m| m.set_gene_rule("r", "new and ("),
+        |m| m.remove_reactions(["r", "missing"]),
+        |m| m.remove_constraints(["q", "missing"]),
+        |m| m.add_reaction(m.reactions()[0].clone()).map(|_| ()),
+    ];
+    for edit in edits {
+        assert!(edit(&mut m).is_err());
+        assert_eq!(io::json::to_string(&m).unwrap(), before);
+        assert_eq!(m.reaction_index("r"), Some(0));
+        assert_eq!(m.constraint_index("q"), Some(0));
+        assert_eq!(m.gene_index("new"), None);
+    }
+}
+
+#[test]
+fn extreme_bounds_and_repeatable_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = example();
+    for x in [0., f64::from_bits(1), f64::MIN_POSITIVE, 0.1, f64::from_bits(1.0f64.to_bits() + 1), f64::MAX, f64::INFINITY] {
+        m.set_bounds("r", (-x, x)).unwrap();
+        for ext in ["json", "xml", "mat", "json.gz", "xml.gz", "mat.gz"] {
+            let p = dir.path().join(format!("m.{ext}"));
+            io::write(&m, &p).unwrap();
+            let bytes = std::fs::read(&p).unwrap();
+            io::write(&m, &p).unwrap();
+            assert_eq!(bytes, std::fs::read(&p).unwrap(), "{ext}");
+            let back = io::read(&p).unwrap();
+            let r = &back.reactions()[0];
+            assert_eq!((r.lower_bound, r.upper_bound), (-x, x), "{ext}");
+            if ext.ends_with(".gz") {
+                assert!(io::read_bytes(&p.to_string_lossy(), &bytes[..bytes.len() - 1]).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn damaged_mat_streams_are_errors() {
+    let mut data = io::mat::to_bytes(&example()).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    assert!(io::mat::parse(&data).is_err(), "bad checksum");
+    data.truncate(data.len() - 4);
+    let n = (data.len() - 136) as u32;
+    data[132..136].copy_from_slice(&n.to_le_bytes());
+    assert!(io::mat::parse(&data).is_err(), "missing checksum");
+}
+
+#[test]
+fn xml_booleans_use_both_lexical_forms() {
+    let parse = |flag: &str| {
+        io::sbml::parse(&format!(
+            r#"<sbml><model><species id="x" boundaryCondition="1"/><reaction id="r" reversible="{flag}"/></model></sbml>"#
+        ))
+    };
+    let m = parse("0").unwrap();
+    assert_eq!(m.reactions()[0].lower_bound, 0.);
+    assert_eq!(m.num_metabolites(), 0);
+    assert!(parse("maybe").is_err());
+}
+
+#[test]
+fn malformed_documents_are_rejected() {
+    let xml = io::sbml::to_string(&example()).unwrap();
+    for text in [xml.repeat(2), format!("{xml}garbage"), "<other><reaction id=\"x\"/></other>".to_string(), "<sbml>".repeat(257)]
+    {
+        assert!(io::sbml::parse(&text).is_err());
+    }
+    let json = io::json::to_string(&example()).unwrap();
+    assert!(io::json::parse(&json.repeat(2)).is_err());
+    for (name, data) in [("m.json", json.as_bytes()), ("m.xml", xml.as_bytes())] {
+        assert!(io::read_bytes(name, &data[..data.len() / 2]).is_err());
+    }
+}
+
+#[test]
+fn unsupported_sbml_content_warns_once_per_category() {
+    let xml = r#"<sbml><model><notes><p>source</p></notes><annotation><info/></annotation>
+        <reaction id="r"><kineticLaw><math><cn>1</cn></math></kineticLaw></reaction>
+        <reaction id="s"><kineticLaw><math><cn>2</cn></math></kineticLaw></reaction>
+    </model></sbml>"#;
+    let read = io::sbml::parse_with(xml, &Default::default()).unwrap();
+    assert_eq!(read.warnings.len(), 2);
+    assert!(read.warnings.iter().any(|s| s.contains("equations")));
+    assert!(read.warnings.iter().any(|s| s.contains("model-level")));
+}

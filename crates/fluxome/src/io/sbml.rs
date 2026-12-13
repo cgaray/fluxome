@@ -67,6 +67,15 @@ fn attr(e: &BytesStart, name: &str) -> Result<Option<String>, Error> {
     }
 }
 
+fn boolean(e: &BytesStart, name: &str, default: bool) -> Result<bool, Error> {
+    match attr(e, name)?.as_deref().map(str::trim) {
+        None => Ok(default),
+        Some("true" | "1") => Ok(true),
+        Some("false" | "0") => Ok(false),
+        Some(v) => Err(sbml_error(format!("bad {name} boolean {v:?}"))),
+    }
+}
+
 fn number(value: Option<String>, what: &str) -> Result<Option<f64>, Error> {
     value
         .map(|v| match v.trim() {
@@ -210,9 +219,26 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
 
     // quick-xml checks matching end tags but allows EOF inside an open element.
     let mut depth = 0usize;
+    let mut root_seen = false;
+    let mut omitted_math = false;
+    let mut omitted_metadata = false;
     loop {
         let event = reader.read_event().map_err(sbml_error)?;
+        if depth == 0 {
+            match &event {
+                Event::Start(e) | Event::Empty(e) => {
+                    if root_seen || e.local_name().as_ref() != "sbml" {
+                        return Err(sbml_error("expected a single sbml root element"));
+                    }
+                    root_seen = true;
+                }
+                Event::Text(t) if !t.as_ref().trim_ascii().is_empty() => return Err(sbml_error("text outside sbml root")),
+                Event::CData(_) | Event::GeneralRef(_) => return Err(sbml_error("content outside sbml root")),
+                _ => {}
+            }
+        }
         match event {
+            Event::Start(_) if depth >= 256 => return Err(sbml_error("XML nested more than 256 levels")),
             Event::Start(_) => depth += 1,
             Event::End(_) => depth -= 1,
             Event::Eof if depth != 0 => return Err(sbml_error("unexpected end of XML inside an element")),
@@ -222,8 +248,13 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let empty = matches!(event, Event::Empty(_));
+                // In a standard SBML document, direct children of model are at depth 3.
+                if !empty && depth == 3 && matches!(e.local_name().as_ref(), "notes" | "annotation") {
+                    omitted_metadata = true;
+                }
                 let sbo = attr(e, "sboTerm")?;
                 match e.local_name().as_ref() {
+                    "math" if !in_notes && !in_annotation => omitted_math = true,
                     "model" => {
                         model_id = attr(e, "id")?.unwrap_or_default();
                         model_name = attr(e, "name")?.unwrap_or_default();
@@ -242,7 +273,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                                 id,
                                 ..Default::default()
                             },
-                            boundary: attr(e, "boundaryCondition")?.as_deref() == Some("true"),
+                            boundary: boolean(e, "boundaryCondition", false)?,
                         };
                         if let Some(t) = sbo {
                             s.metabolite.annotation.insert("sbo".into(), vec![t]);
@@ -271,7 +302,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                         let mut r = RawReaction {
                             id: attr(e, "id")?.ok_or_else(|| sbml_error("reaction without id"))?,
                             name: attr(e, "name")?.unwrap_or_default(),
-                            reversible: attr(e, "reversible")?.as_deref() != Some("false"),
+                            reversible: boolean(e, "reversible", true)?,
                             lower_param: attr(e, "fbc:lowerFluxBound")?,
                             upper_param: attr(e, "fbc:upperFluxBound")?,
                             ..Default::default()
@@ -433,6 +464,13 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     }
     if reactions.is_empty() {
         return Err(sbml_error("no reactions found"));
+    }
+
+    if omitted_metadata {
+        warnings.insert(0, "SBML model-level notes or annotations will be omitted.".into());
+    }
+    if omitted_math {
+        warnings.insert(0, "SBML contains equations that Fluxome ignores. Conversion will discard them.".into());
     }
 
     // ---- assemble ----------------------------------------------------------
