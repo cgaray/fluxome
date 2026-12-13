@@ -1,0 +1,93 @@
+"""Independent file checks. Install cobra==0.32.1, scipy and jsonschema."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cobra
+import jsonschema
+import libsbml
+from cobra import io
+from scipy.io import loadmat
+
+cli = Path(sys.argv[1]).resolve()
+schema = json.loads(Path(io.__file__).with_name("schema_v1.json").read_text())
+formats = {
+    "json": (io.save_json_model, io.load_json_model),
+    "mat": (io.save_matlab_model, io.load_matlab_model),
+    "xml": (io.write_sbml_model, io.read_sbml_model),
+}
+
+
+def check(path, direction="max"):
+    ext = path.suffix[1:]
+    if ext == "json":
+        jsonschema.validate(json.loads(path.read_text()), schema)
+    elif ext == "mat":
+        fields = loadmat(path, simplify_cells=True)["example"]
+        assert fields["metCharges"].tolist() == [-1, 0]
+    else:
+        doc = libsbml.readSBML(str(path))
+        doc.checkConsistency()
+        errors = [doc.getError(i) for i in range(doc.getNumErrors())]
+        assert not [e for e in errors if e.getSeverity() >= libsbml.LIBSBML_SEV_ERROR], doc.getErrorLog().toString()
+    model = formats[ext][1](str(path))
+    assert (model.id, model.name) == ("example", "A & B")
+    assert model.compartments == {"c": "cell"}
+    assert [(m.id, m.name, m.charge) for m in model.metabolites] == [("x_c", "café", -1), ("y_c", "Y", 0)]
+    row, = model.reactions
+    assert (row.id, row.name, row.bounds) == ("row-1", "row", (0, 1000))
+    assert {m.id: v for m, v in row.metabolites.items()} == {"x_c": -2, "y_c": 1}
+    assert row.objective_coefficient == 1 and model.objective_direction == direction
+
+
+model = cobra.Model("example")
+model.name = "A & B"
+row = cobra.Reaction("row-1", name="row")
+row.add_metabolites({
+    cobra.Metabolite("x_c", name="café", compartment="c", charge=-1): -2,
+    cobra.Metabolite("y_c", name="Y", compartment="c", charge=0): 1,
+})
+model.add_reactions([row])
+model.compartments = {"c": "cell"}
+model.objective = row
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    for source, (save, _) in formats.items():
+        src = root / f"input.{source}"
+        save(model, str(src))
+        check(src)
+        for target in formats:
+            dest = root / f"output.{target}"
+            subprocess.run([cli, "convert", src, dest], check=True)
+            check(dest)
+
+    # A reader can load the file successfully while reversing its direction.
+    src = root / "input.json"
+    for target in formats:
+        dest = root / f"min.{target}"
+        result = subprocess.run([cli, "convert", src, dest, "--minimize"], check=True, capture_output=True, text=True)
+        if target == "json":
+            assert "may maximize" in result.stderr
+            assert json.loads(dest.read_text())["objective_direction"] == "min"
+            assert io.load_json_model(str(dest)).objective_direction == "max"  # COBRApy 0.32.1
+        else:
+            check(dest, "min")
+
+    # Keep a missing charge distinct from zero through MAT, including gzip.
+    data = json.loads(src.read_text())
+    del data["metabolites"][1]["charge"]
+    data["metabolites"][0]["notes"] = {"source": "example"}
+    data["metabolites"][0]["annotation"] = {"custom": "a", "hmdb": "b"}
+    src.write_text(json.dumps(data))
+    mat = root / "partial.mat.gz"
+    result = subprocess.run([cli, "--json", "convert", src, mat], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout)["wrote"] == str(mat)
+    assert "note fields: 1, unsupported annotation fields: 1" in result.stderr
+    back = root / "back.json"
+    subprocess.run([cli, "convert", mat, back], check=True)
+    x, y = json.loads(back.read_text())["metabolites"]
+    assert x["charge"] == -1 and "charge" not in y
+    assert "notes" not in x and x["annotation"] == {"hmdb": "b"}

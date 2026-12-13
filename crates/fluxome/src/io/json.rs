@@ -136,6 +136,12 @@ fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
+// Accept integer-valued floats on input. The COBRA draft-04 schema requires
+// an integer token on output. The writer always starts from an i32.
+fn integer_charge<S: serde::Serializer>(charge: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+    charge.map(|c| c as i32).serialize(serializer)
+}
+
 #[derive(Deserialize, Serialize)]
 struct JsonMetabolite {
     id: String,
@@ -146,6 +152,7 @@ struct JsonMetabolite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     formula: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "integer_charge")]
     charge: Option<f64>,
     #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
     annotation: Map<String, Value>,

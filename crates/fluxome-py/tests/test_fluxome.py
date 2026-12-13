@@ -6,6 +6,7 @@ import errno
 import math
 import threading
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -95,7 +96,14 @@ def test_write_round_trip(model, tmp_path, ext):
     path = tmp_path / f"model.{ext}"
     model.objective_direction = "min"
     model.reactions["PGK"].bounds = (-5, 5)
-    model.write(path)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model.write(path)
+    expected = {"json": "objective_direction", "mat": "MAT omits metadata"}.get(ext.split(".")[0])
+    if expected:
+        assert len(caught) == 1 and expected in str(caught[0].message)
+    else:
+        assert not caught
     back = fluxome.read(path)
     assert back.objective_direction == "min"
     assert back.reactions.ids() == model.reactions.ids()
@@ -673,7 +681,8 @@ def test_mat_files(model, tmp_path):
     assert math.isclose(mat.fba().objective, GROWTH, rel_tol=1e-7)
     path = tmp_path / "model.mat"
     model.reactions["PGK"].bounds = (-5, 5)
-    model.write(path)
+    with pytest.warns(UserWarning, match="MAT omits metadata"):
+        model.write(path)
     back = fluxome.read(path)
     assert back.reactions.ids() == model.reactions.ids()
     assert back.reactions["PGK"].bounds == (-5.0, 5.0)
@@ -1027,3 +1036,14 @@ def test_add_reaction_uses_bracketed_ids(tmp_path):
     assert m.fba().objective == pytest.approx(3.0)
     # no metabolite with that id: the BiGG reading, y[c] is y_c
     assert m.add_reaction("DM_y", "y[c] ->").metabolites == {"y_c": -1.0}
+
+
+def test_export_warning_can_stop_replacement(model, tmp_path):
+    dest = tmp_path / "saved.mat.gz"
+    dest.write_bytes(b"original")
+    model.genes["b2926"].notes = {"source": "example"}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with pytest.raises(UserWarning, match="MAT omits metadata"):
+            model.write(dest)
+    assert dest.read_bytes() == b"original"

@@ -10,6 +10,18 @@ fluxome::write(&model, "model.mat")?;                            // COBRA Toolbo
 
 `fluxome::read` and `fluxome::write` pick the format from the extension: `.json` for COBRA JSON, `.xml` or `.sbml` for SBML, and `.mat` for COBRA Toolbox MATLAB files. A trailing `.gz` (BiGG's `iML1515.xml.gz`) means the file is gzipped, for reading and writing. Use `read_with_warnings` to see what the reader skipped or changed; the command-line tool prints these warnings to stderr. Text that is already in memory goes to `io::json::parse` or `io::sbml::parse_with`, and `io::json::to_string` and `io::sbml::to_string` give a file's text. For MATLAB files, the bytes go to `io::mat::parse_with`, and `io::mat::to_bytes` gives them.
 
+### Before converting
+
+The CLI prints export warnings to stderr. Python's `model.write(path)` issues a `UserWarning` before writing. In Rust, call `fluxome::io::write_warnings(&model, path)?` to inspect the risks before deciding whether to write. These checks cover known cases. A quiet export does not guarantee that another tool will interpret every field the same way.
+
+| Destination | What to check |
+|---|---|
+| JSON | COBRApy 0.32.1 reads a minimizing Fluxome JSON file as maximizing. It can also ignore extra constraints. |
+| SBML | With no objective terms, Fluxome writes no objective and loses the direction. |
+| MAT | The warning counts omitted notes and unsupported annotation fields. Check bracketed IDs, incomplete compartment assignments and whether the receiving tool reads coupling constraints. |
+
+For minimization, use SBML or MAT with a nonempty objective. For notes and custom annotations, keep the original JSON.
+
 Charges must be whole numbers from −2,147,483,648 to 2,147,483,647. Fluxome rejects fractional and out-of-range charges. In MAT files, NaN means the charge is missing.
 
 ## COBRA JSON
@@ -69,7 +81,7 @@ SBML export requires at least one reaction.
 - **Constraints** as `userDefinedConstraint`s, with bounds and coefficients as parameters. Only a model with constraints is written with fbc version 3.
 - **Ids** get the prefixes and `__NN__` escapes described below. An underscore is escaped too where it would make the escapes ambiguous (`a_(`, or a literal `__65__`).
 
-A written model reads back the same, except that each reaction lists its substrates before its products.
+On reading, substrates precede products. An empty objective defaults to maximization.
 
 ### Ids
 
@@ -150,4 +162,4 @@ MAT export requires at least one reaction and one metabolite.
 - `C`, `d`, `dsense`, `ctrs`, `ctrNames` when the model has constraints. A constraint with both bounds finite and different becomes two rows, `id_lower` (≥) and `id_upper` (≤), which fluxome joins again on reading;
 - `modelID`, `modelName`, `description`.
 
-A written model reads back the same, apart from notes and annotations in other namespaces, which are dropped, and the order of each reaction's metabolites, which follows `S`. cobrapy 0.32 reads the files; it ignores the coupling constraints.
+MAT drops notes and annotations in other namespaces. The order of each reaction's metabolites follows `S`. If any compartment assignment is missing, the writer omits `metComps` and the reader infers assignments from IDs. cobrapy 0.32 reads the files; it ignores the coupling constraints.

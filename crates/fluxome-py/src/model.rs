@@ -368,6 +368,7 @@ impl PyModel {
     /// Level 3 with fbc) or `.mat` (COBRA Toolbox).
     fn write(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
         let m = &self.inner;
+        crate::warn(py, fluxome::io::write_warnings(m, &path).or_raise()?)?;
         py.detach(|| fluxome::write(m, &path)).or_raise()
     }
 

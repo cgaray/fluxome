@@ -1070,6 +1070,38 @@ fn variable_name(id: &str) -> &str {
     if valid { id } else { "model" }
 }
 
+pub(super) fn write_warnings(model: &Model, warnings: &mut Vec<String>) {
+    let mut notes = 0;
+    let mut unsupported = 0;
+    let mut count = |annotation: &Annotation, n: usize, table: &[(&str, &str, Kind)]| {
+        notes += n;
+        unsupported += annotation.keys().filter(|key| !table.iter().any(|(_, ns, _)| key == ns)).count();
+    };
+    for m in &model.metabolites {
+        count(&m.annotation, m.notes.len(), MET_ANNOTATIONS);
+    }
+    for r in &model.reactions {
+        count(&r.annotation, r.notes.len(), RXN_ANNOTATIONS);
+    }
+    for g in &model.genes {
+        count(&g.annotation, g.notes.len(), GENE_ANNOTATIONS);
+    }
+    if notes + unsupported > 0 {
+        warnings.push(format!("MAT omits metadata (note fields: {notes}, unsupported annotation fields: {unsupported})."));
+    }
+    if model.metabolites.iter().any(|m| m.compartment.is_empty())
+        && model.metabolites.iter().any(|m| compartment_from_id(&m.id).unwrap_or_default() != m.compartment)
+    {
+        warnings.push("MAT omits incomplete compartment assignments. Reading by ID will change them.".into());
+    }
+    if model.metabolites.iter().any(|m| bracketed(&m.id, false).is_some()) {
+        warnings.push("The default MAT reader may rewrite bracketed IDs. Set rewrite_met_ids to false to keep them.".into());
+    }
+    if !model.constraints().is_empty() {
+        warnings.push("MAT retains coupling constraints, but COBRApy may ignore them.".into());
+    }
+}
+
 fn annotation_fields(fields: &mut Vec<(&'static str, Out)>, annotations: &[&Annotation], table: &[(&'static str, &str, Kind)]) {
     let mut written: Vec<&str> = Vec::new();
     for &(field, namespace, kind) in table {

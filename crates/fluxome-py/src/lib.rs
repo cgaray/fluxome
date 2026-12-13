@@ -91,11 +91,16 @@ pub(crate) fn parse_solver(name: Option<&str>) -> PyResult<Option<Solver>> {
 #[pyfunction]
 fn read(py: Python<'_>, path: PathBuf) -> PyResult<PyModel> {
     let (model, warnings) = py.detach(|| fluxome::io::read_with_warnings(&path)).or_raise()?;
+    warn(py, warnings)?;
+    Ok(PyModel::from(model))
+}
+
+fn warn(py: Python<'_>, warnings: Vec<String>) -> PyResult<()> {
     let category = py.get_type::<PyUserWarning>();
     for w in warnings {
         PyErr::warn(py, &category, &std::ffi::CString::new(w).unwrap_or_default(), 1)?;
     }
-    Ok(PyModel::from(model))
+    Ok(())
 }
 
 /// The solvers this build includes, e.g. `["feasible"]`.
