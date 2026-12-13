@@ -228,6 +228,35 @@ def test_objective(model):
         model.objective_direction = "sideways"
 
 
+def test_conversion_can_read_the_model():
+    model = fluxome.Model()
+    view = model.genes
+
+    class Value:
+        def __float__(self):
+            assert len(view) == 0
+            raise ValueError("conversion stopped")
+
+    with pytest.raises(ValueError, match="conversion stopped"):
+        model.objective = {"unused": Value()}
+    assert model.objective == {}
+
+
+def test_conversion_can_change_its_source_dictionary():
+    model = fluxome.Model()
+
+    class Value:
+        def __float__(self):
+            values.clear()
+            return 1.0
+
+    values = {"missing": Value()}
+    with pytest.raises(KeyError, match="missing"):
+        model.objective = values
+    assert not values
+    assert model.objective == {}
+
+
 def test_context_manager_and_copies(model):
     with model:
         model.reactions["PGI"].knock_out()

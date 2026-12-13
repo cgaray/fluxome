@@ -262,12 +262,15 @@ impl PyModel {
     }
 
     #[setter]
-    fn set_objective(&mut self, objective: &Bound<'_, PyAny>) -> PyResult<()> {
+    fn set_objective(slf: &Bound<'_, Self>, objective: &Bound<'_, PyAny>) -> PyResult<()> {
         let terms: Vec<(String, f64)> = if let Some(id) = single_id(objective) {
             vec![(id, 1.0)]
         } else if let Ok(d) = objective.cast::<PyDict>() {
-            d.iter()
-                .map(|(k, v)| {
+            // A Python conversion hook may mutate the source dictionary.
+            d.items()
+                .iter()
+                .map(|pair| {
+                    let (k, v): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair.extract()?;
                     let id = single_id(&k).ok_or_else(|| PyTypeError::new_err("objective keys must be reaction ids"))?;
                     Ok((id, v.extract::<f64>()?))
                 })
@@ -278,8 +281,10 @@ impl PyModel {
                 type_name(objective)
             )));
         };
-        let maximize = self.inner.maximize;
-        self.inner.set_objective(terms, maximize).or_raise()
+        // Conversion can call Python code that reads this same model.
+        let mut model = slf.try_borrow_mut().map_err(busy)?;
+        let maximize = model.inner.maximize;
+        model.inner.set_objective(terms, maximize).or_raise()
     }
 
     /// `"max"` or `"min"`.
