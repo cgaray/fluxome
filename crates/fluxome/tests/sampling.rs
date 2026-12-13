@@ -115,14 +115,16 @@ fn constraints_are_kept() {
 #[test]
 fn same_seed_same_samples() {
     let m = ecoli();
-    let a = m.sample(64).thinning(10).seed(7).run().unwrap();
-    let b = m.sample(64).thinning(10).seed(7).run().unwrap();
-    let c = m.sample(64).thinning(10).seed(8).run().unwrap();
+    assert_eq!(m.sample(0).run().unwrap().num_samples(), 0);
+    assert!(m.sample(usize::MAX).run().is_err());
+    let a = m.sample(65).thinning(10).seed(7).run().unwrap();
+    let b = m.sample(65).thinning(10).seed(7).run().unwrap();
+    let c = m.sample(65).thinning(10).seed(8).run().unwrap();
     assert_eq!(a.as_slice(), b.as_slice());
     assert_ne!(a.as_slice(), c.as_slice());
     // and on any number of threads
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-    let d = pool.install(|| m.sample(64).thinning(10).seed(7).run().unwrap());
+    let d = pool.install(|| m.sample(65).thinning(10).seed(7).run().unwrap());
     assert_eq!(a.as_slice(), d.as_slice());
 }
 
@@ -146,4 +148,17 @@ fn uniform_on_a_triangle() {
     let median = s.quantile("uptake", 0.5).unwrap();
     assert!((median - 10.0 / 2f64.sqrt()).abs() < 0.25, "{median}");
     assert!(s.iter().all(|v| (v[0] - v[1] - v[2]).abs() < 1e-9 && v[1] >= 0.0 && v[2] >= 0.0 && v[0] <= 10.0));
+}
+
+#[test]
+fn zero_fraction_preserves_both_directions() {
+    let mut m = Model::new("reversible");
+    m.reaction("in", "<-> A").unwrap().lower(-1.0).upper(1.0);
+    m.reaction("out", "A <->").unwrap().lower(-1.0).upper(1.0);
+    m.maximize("in").unwrap();
+    let all = m.sample(512).seed(1).run().unwrap();
+    let zero = m.sample(512).seed(1).fraction(0.0).run().unwrap();
+    assert!(zero.quantile("in", 0.05).unwrap() < -0.8);
+    assert!(zero.quantile("in", 0.95).unwrap() > 0.8);
+    assert!(zero.as_slice() == all.as_slice());
 }

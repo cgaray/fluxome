@@ -65,7 +65,7 @@ impl Model {
 
 impl Sampler<'_> {
     /// Keep the objective within this fraction of its optimum, in `[0, 1]`,
-    /// as FVA does. By default the objective is unconstrained.
+    /// as FVA does. Zero or no fraction leaves the objective unconstrained.
     pub fn fraction(mut self, fraction: f64) -> Self {
         self.fraction = Some(fraction);
         self
@@ -96,12 +96,19 @@ impl Sampler<'_> {
         if self.thinning == 0 {
             return Err(Error::Model("thinning must be at least 1".into()));
         }
-        if m.num_reactions() == 0 {
+        let n = m.num_reactions();
+        if n == 0 {
             return Err(Error::Model("the model has no reactions to sample".into()));
         }
+        let size = self
+            .n
+            .checked_mul(n)
+            .filter(|&len| len <= isize::MAX as usize / size_of::<f64>())
+            .ok_or_else(|| Error::Model("too many samples".into()))?;
         let mut p = problem_for(m, self.solver)?;
         let mut kept = None;
         match self.fraction {
+            None | Some(0.0) => p.set_column_objective(&[], true),
             Some(fraction) => {
                 if !(0.0..=1.0).contains(&fraction) {
                     return Err(Error::Model(format!("fraction of the optimum {fraction} is not in [0, 1]")));
@@ -110,7 +117,6 @@ impl Sampler<'_> {
                 let z = p.optimize()?;
                 kept = Some((objective, keep_optimum(&mut p, z, fraction)?));
             }
-            None => p.set_column_objective(&[], true),
         }
         // fails early if infeasible, and gives the threads a basis of this shape
         let first = match &mut kept {
@@ -119,7 +125,6 @@ impl Sampler<'_> {
         }
         .fluxes;
         let cutoff = kept.map(|(objective, k)| (objective, k.bounds));
-        let n = m.num_reactions();
         let ids = m.reaction_ids();
         let warmup = warmup(&p, first)?;
 
@@ -142,31 +147,20 @@ impl Sampler<'_> {
 
         let chains = self.n.min(CHAINS);
         let stage = crate::progress::stage(self.n);
-        let data: Vec<f64> = (0..chains)
+        let data: Vec<_> = (0..chains)
             .into_par_iter()
             .map(|c| {
                 // chain c keeps samples c, c + chains, ... so that every
                 // prefix of the samples draws from all chains alike
-                let count = (self.n + chains - 1 - c) / chains;
+                let count = (self.n - c).div_ceil(chains);
                 let mut rng = Xoshiro256::new(self.seed, c as u64);
                 space.chain(count, self.thinning, &mut rng, &stage)
             })
-            .collect::<Vec<Vec<f64>>>()
-            .into_iter()
-            .flatten()
             .collect();
-        // interleave the chains' samples
-        let mut ordered = vec![0.0; self.n * n];
-        let mut offsets = Vec::with_capacity(chains);
-        let mut start = 0;
-        for c in 0..chains {
-            offsets.push(start);
-            start += (self.n + chains - 1 - c) / chains * n;
-        }
-        for (i, row) in ordered.chunks_exact_mut(n).enumerate() {
-            let (c, k) = (i % chains, i / chains);
-            let from = offsets[c] + k * n;
-            row.copy_from_slice(&data[from..from + n]);
+        let mut ordered = Vec::with_capacity(size);
+        for i in 0..self.n {
+            let start = (i / chains) * n;
+            ordered.extend_from_slice(&data[i % chains][start..start + n]);
         }
         Ok(Samples { ids: ids.clone(), reactions: n, data: ordered, columns: OnceLock::new() })
     }
