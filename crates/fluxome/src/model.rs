@@ -98,6 +98,10 @@ pub struct Constraint {
 pub struct Model {
     pub id: String,
     pub name: String,
+    /// Model-level cross-references by namespace.
+    pub annotation: Annotation,
+    /// Model-level key/value notes.
+    pub notes: Notes,
     pub(crate) compartments: Vec<Compartment>,
     pub(crate) metabolites: Vec<Metabolite>,
     pub(crate) reactions: Vec<Reaction>,
@@ -123,6 +127,8 @@ impl Model {
         Model {
             id: id.into(),
             name: String::new(),
+            annotation: Annotation::new(),
+            notes: Notes::new(),
             compartments: Vec::new(),
             metabolites: Vec::new(),
             reactions: Vec::new(),
@@ -134,6 +140,91 @@ impl Model {
             gene_ids: Ids::new("gene"),
             constraint_ids: Ids::new("constraint"),
         }
+    }
+
+    /// Checks stored IDs, references, bounds and coefficients without solving.
+    /// Run this after direct field edits. Writers and problem constructors
+    /// also run it before using model indices.
+    pub fn validate(&self) -> Result<(), Error> {
+        fn ids<T: Identified>(items: &[T], index: &Ids) -> Result<(), Error> {
+            if index.iter().ne(items.iter().map(Identified::id)) {
+                return Err(Error::Model(format!("{} IDs do not match their index", index.kind())));
+            }
+            Ok(())
+        }
+        ids(&self.metabolites, &self.met_ids)?;
+        ids(&self.genes, &self.gene_ids)?;
+        ids(&self.reactions, &self.rxn_ids)?;
+        ids(&self.constraints, &self.constraint_ids)?;
+        let mut compartments = std::collections::HashSet::new();
+        for c in &self.compartments {
+            if !compartments.insert(&c.id) {
+                return Err(Error::Model(format!("duplicate compartment {:?}", c.id)));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut unique = |kind: &str, id: &str, terms: &[(usize, f64)]| {
+            seen.clear();
+            for &(i, value) in terms {
+                if value == 0.0 || !seen.insert(i) {
+                    return Err(Error::Model(format!("{kind} {id:?} has a zero or repeated term at index {i}")));
+                }
+            }
+            Ok(())
+        };
+        for r in &self.reactions {
+            self.validate_reaction(r)?;
+            unique("reaction", &r.id, &r.metabolites)?;
+        }
+        for c in &self.constraints {
+            self.validate_constraint(c)?;
+            unique("constraint", &c.id, &c.reactions)?;
+        }
+        Ok(())
+    }
+
+    fn validate_reaction(&self, r: &Reaction) -> Result<(), Error> {
+        check_bounds("reaction", &r.id, r.lower_bound, r.upper_bound)?;
+        check_finite("reaction", &r.id, "objective coefficient", r.objective_coefficient)?;
+        for &(i, value) in &r.metabolites {
+            check_finite("reaction", &r.id, "stoichiometric coefficient", value)?;
+            if i >= self.metabolites.len() {
+                return Err(Error::Model(format!(
+                    "reaction {:?} refers to metabolite index {i}, model has {}",
+                    r.id,
+                    self.metabolites.len()
+                )));
+            }
+        }
+        fn validate_rule(rule: &Gpr, count: usize, id: &str) -> Result<(), Error> {
+            match rule {
+                Gpr::Gene(i) if *i >= count => Err(Error::Model(format!("reaction {id:?} refers to gene index {i}"))),
+                Gpr::Gene(_) => Ok(()),
+                Gpr::And(xs) | Gpr::Or(xs) if xs.is_empty() => {
+                    Err(Error::Model(format!("reaction {id:?} has an empty gene rule group")))
+                }
+                Gpr::And(xs) | Gpr::Or(xs) => xs.iter().try_for_each(|x| validate_rule(x, count, id)),
+            }
+        }
+        if let Some(g) = &r.gpr {
+            validate_rule(g, self.genes.len(), &r.id)?;
+        }
+        Ok(())
+    }
+
+    fn validate_constraint(&self, c: &Constraint) -> Result<(), Error> {
+        check_bounds("constraint", &c.id, c.lower_bound, c.upper_bound)?;
+        for &(j, value) in &c.reactions {
+            check_finite("constraint", &c.id, "coefficient", value)?;
+            if j >= self.reactions.len() {
+                return Err(Error::Model(format!(
+                    "constraint {:?} refers to reaction index {j}, model has {}",
+                    c.id,
+                    self.reactions.len()
+                )));
+            }
+        }
+        Ok(())
     }
 
     pub fn compartments(&self) -> &[Compartment] {
@@ -163,30 +254,46 @@ impl Model {
 
     /// The metabolites, to change their fields; see [`Model::reactions_mut`].
     pub fn metabolites_mut(&mut self) -> ItemsMut<'_, Metabolite> {
-        ItemsMut { items: &mut self.metabolites, ids: &mut self.met_ids, id_mut: |item| &mut item.id }
+        ItemsMut {
+            links: Links::Metabolites(&mut self.reactions),
+            items: &mut self.metabolites,
+            ids: &mut self.met_ids,
+            id_mut: |item| &mut item.id,
+        }
     }
 
     /// The reactions, to change their fields: names, bounds, annotations,
     /// even ids. A slice, so reactions are only added and removed with
     /// [`Model::add_reaction`] and [`Model::remove_reactions`], which keep
     /// the indices that refer to them right. Changed ids take effect when the
-    /// returned value is dropped.
+    /// returned value is dropped. Reordering keeps references attached to
+    /// their IDs. Rename and reorder in separate edits if changing multiple IDs.
     ///
     /// # Panics
     ///
     /// When dropped, if two reactions have the same id.
     pub fn reactions_mut(&mut self) -> ItemsMut<'_, Reaction> {
-        ItemsMut { items: &mut self.reactions, ids: &mut self.rxn_ids, id_mut: |item| &mut item.id }
+        ItemsMut {
+            links: Links::Reactions(&mut self.constraints),
+            items: &mut self.reactions,
+            ids: &mut self.rxn_ids,
+            id_mut: |item| &mut item.id,
+        }
     }
 
     /// The genes, to change their fields; see [`Model::reactions_mut`].
     pub fn genes_mut(&mut self) -> ItemsMut<'_, Gene> {
-        ItemsMut { items: &mut self.genes, ids: &mut self.gene_ids, id_mut: |item| &mut item.id }
+        ItemsMut {
+            links: Links::Genes(&mut self.reactions),
+            items: &mut self.genes,
+            ids: &mut self.gene_ids,
+            id_mut: |item| &mut item.id,
+        }
     }
 
     /// The constraints, to change their fields; see [`Model::reactions_mut`].
     pub fn constraints_mut(&mut self) -> ItemsMut<'_, Constraint> {
-        ItemsMut { items: &mut self.constraints, ids: &mut self.constraint_ids, id_mut: |item| &mut item.id }
+        ItemsMut { links: Links::None, items: &mut self.constraints, ids: &mut self.constraint_ids, id_mut: |item| &mut item.id }
     }
 
     /// Sets a reaction's flux bounds: `0.0..=10.0`, `..=5.0`, `-1000.0..`,
@@ -291,22 +398,8 @@ impl Model {
         if self.rxn_ids.get(&reaction.id).is_some() {
             return Err(Error::Model(format!("duplicate reaction {:?}", reaction.id)));
         }
-        check_bounds("reaction", &reaction.id, reaction.lower_bound, reaction.upper_bound)?;
-        check_finite("reaction", &reaction.id, "objective coefficient", reaction.objective_coefficient)?;
-        for &(_, c) in &reaction.metabolites {
-            check_finite("reaction", &reaction.id, "stoichiometric coefficient", c)?;
-        }
-        if let Some(&(m, _)) = reaction.metabolites.iter().find(|(m, _)| *m >= self.metabolites.len()) {
-            return Err(Error::Model(format!(
-                "reaction {:?} refers to metabolite index {m}, model has {}",
-                reaction.id,
-                self.metabolites.len()
-            )));
-        }
-        if let Some(g) = reaction.gpr.as_ref().and_then(|g| g.genes().into_iter().find(|&g| g >= self.genes.len())) {
-            return Err(Error::Model(format!("reaction {:?} refers to gene index {g}", reaction.id)));
-        }
-        reaction.metabolites = normalize(reaction.metabolites);
+        self.validate_reaction(&reaction)?;
+        reaction.metabolites = normalize(reaction.metabolites, "reaction", &reaction.id)?;
         let j = self.rxn_ids.push(&reaction.id).unwrap();
         self.reactions.push(reaction);
         Ok(j)
@@ -316,6 +409,11 @@ impl Model {
     /// the gaps; constraint terms on removed reactions are dropped.
     /// Metabolites and genes stay, even if no reaction uses them any more.
     pub fn remove_reactions<K: Key>(&mut self, reactions: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        // Renumbering dereferences constraint indices. Check them before
+        // changing the reaction list, even when the caller edited fields directly.
+        for c in &self.constraints {
+            self.validate_constraint(c)?;
+        }
         let mut gone = vec![false; self.reactions.len()];
         for r in reactions {
             gone[self.require_reaction(r)?] = true;
@@ -365,18 +463,8 @@ impl Model {
         if self.constraint_ids.get(&constraint.id).is_some() {
             return Err(Error::Model(format!("duplicate constraint {:?}", constraint.id)));
         }
-        if let Some(&(j, _)) = constraint.reactions.iter().find(|(j, _)| *j >= self.reactions.len()) {
-            return Err(Error::Model(format!(
-                "constraint {:?} refers to reaction index {j}, model has {}",
-                constraint.id,
-                self.reactions.len()
-            )));
-        }
-        check_bounds("constraint", &constraint.id, constraint.lower_bound, constraint.upper_bound)?;
-        for &(_, c) in &constraint.reactions {
-            check_finite("constraint", &constraint.id, "coefficient", c)?;
-        }
-        constraint.reactions = normalize(constraint.reactions);
+        self.validate_constraint(&constraint)?;
+        constraint.reactions = normalize(constraint.reactions, "constraint", &constraint.id)?;
         let k = self.constraint_ids.push(&constraint.id).unwrap();
         self.constraints.push(constraint);
         Ok(k)
@@ -491,10 +579,43 @@ identified!(Metabolite, Reaction, Gene, Constraint);
 /// model's index of ids up to date. Duplicate ids cause a panic. On a
 /// duplicate or during panic unwinding, the original ids are restored by
 /// position. Other field edits and changes to item order are not undone.
+/// On success, references follow retained IDs. Removed IDs correspond to
+/// new names in order. Finish a reorder before starting a batch of renames.
 pub struct ItemsMut<'a, T: Identified> {
-    items: &'a mut Vec<T>,
+    links: Links<'a>,
+    items: &'a mut [T],
     ids: &'a mut Ids,
     id_mut: fn(&mut T) -> &mut String,
+}
+
+// Only these three relationships use positions in another collection.
+enum Links<'a> {
+    None,
+    Metabolites(&'a mut [Reaction]),
+    Reactions(&'a mut [Constraint]),
+    Genes(&'a mut [Reaction]),
+}
+
+impl Links<'_> {
+    fn remap(&mut self, positions: &[usize]) {
+        let update = |index: &mut usize| {
+            if let Some(&next) = positions.get(*index) {
+                *index = next;
+            }
+        };
+        fn rule(g: &mut Gpr, update: &impl Fn(&mut usize)) {
+            match g {
+                Gpr::Gene(i) => update(i),
+                Gpr::And(xs) | Gpr::Or(xs) => xs.iter_mut().for_each(|x| rule(x, update)),
+            }
+        }
+        match self {
+            Self::None => {}
+            Self::Metabolites(rows) => rows.iter_mut().flat_map(|r| &mut r.metabolites).for_each(|(i, _)| update(i)),
+            Self::Reactions(rows) => rows.iter_mut().flat_map(|c| &mut c.reactions).for_each(|(i, _)| update(i)),
+            Self::Genes(rows) => rows.iter_mut().filter_map(|r| r.gpr.as_mut()).for_each(|g| rule(g, &update)),
+        }
+    }
 }
 
 impl<T: Identified> std::ops::Deref for ItemsMut<'_, T> {
@@ -539,6 +660,19 @@ impl<T: Identified> Drop for ItemsMut<'_, T> {
                 panic!("two {}s have the id {duplicate:?}", self.ids.kind());
             }
         }
+        // Surviving IDs identify moves. Match removed IDs to new names in
+        // order, so a rename in place leaves its references alone.
+        if !matches!(self.links, Links::None) {
+            let mut renamed = next.iter().enumerate().filter(|(_, id)| self.ids.get(id).is_none());
+            let positions: Vec<_> = self
+                .ids
+                .iter()
+                .map(|id| next.get(id).unwrap_or_else(|| renamed.next().expect("one replacement per missing ID").0))
+                .collect();
+            if positions.iter().copied().ne(0..positions.len()) {
+                self.links.remap(&positions);
+            }
+        }
         *self.ids = next;
     }
 }
@@ -568,16 +702,14 @@ pub(crate) fn check_bounds(kind: &str, id: &str, lower: f64, upper: f64) -> Resu
     Ok(())
 }
 
-fn normalize(mut terms: Vec<(usize, f64)>) -> Vec<(usize, f64)> {
-    let mut out: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
-    for (m, c) in terms.drain(..) {
-        match out.iter_mut().find(|(n, _)| *n == m) {
-            Some((_, d)) => *d += c,
-            None => out.push((m, c)),
-        }
+fn normalize(terms: Vec<(usize, f64)>, kind: &str, id: &str) -> Result<Vec<(usize, f64)>, Error> {
+    let mut sums = indexmap::IndexMap::with_capacity(terms.len());
+    for (index, value) in terms {
+        let sum = sums.entry(index).or_insert(0.0);
+        *sum += value;
+        check_finite(kind, id, "combined coefficient", *sum)?;
     }
-    out.retain(|(_, c)| *c != 0.0);
-    out
+    Ok(sums.into_iter().filter(|&(_, c)| c != 0.0).collect())
 }
 
 #[cfg(test)]

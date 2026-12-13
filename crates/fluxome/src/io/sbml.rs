@@ -32,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer, XmlVersion};
 
+use super::clean_ids;
 use crate::gpr::{Expr, Gpr};
 use crate::{Annotation, Compartment, Constraint, Error, Gene, Metabolite, Model, Note, Notes, Reaction};
 
@@ -117,7 +118,7 @@ fn miriam(uri: &str) -> Option<(String, String)> {
     for prefix in ["https://identifiers.org/", "http://identifiers.org/"] {
         if let Some(rest) = uri.strip_prefix(prefix) {
             // identifiers.org/ns/id, or the newer identifiers.org/ns:id
-            return rest.split_once('/').or_else(|| rest.split_once(':')).map(|(ns, id)| (ns.to_string(), id.to_string()));
+            return rest.split_once(['/', ':']).map(|(ns, id)| (ns.to_string(), id.to_string()));
         }
     }
     let rest = uri.strip_prefix("urn:miriam:")?;
@@ -154,6 +155,7 @@ struct RawReaction {
 #[derive(Clone, Copy, PartialEq)]
 enum Owner {
     None,
+    Model,
     Species,
     Reaction,
     GeneProduct,
@@ -192,8 +194,10 @@ pub fn parse(text: &str) -> Result<Model, Error> {
 
 pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> {
     let mut reader = Reader::from_str(text);
-    let mut model_id = String::new();
-    let mut model_name = String::new();
+    let mut model = Model::default();
+    let mut model_about = None;
+    let mut model_rdf = false;
+    let mut model_subject = false;
     let mut compartments = Vec::new();
     let mut species: Vec<RawSpecies> = Vec::new();
     let mut reactions: Vec<RawReaction> = Vec::new();
@@ -211,7 +215,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     // -1 inside listOfReactants, +1 inside listOfProducts, else 0.
     let mut side = 0.0;
     let mut in_notes = false;
-    let mut in_annotation = false;
+    let mut annotation_depth = None;
     let mut line = String::new();
     // open fbc:and / fbc:or nodes of a geneProductAssociation (true = and)
     let mut gpr_stack: Vec<(bool, Vec<Expr>)> = Vec::new();
@@ -248,16 +252,68 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let empty = matches!(event, Event::Empty(_));
+                // Markup inside metadata cannot declare model objects.
+                if in_notes {
+                    continue;
+                }
+                if let Some(level) = annotation_depth {
+                    match e.local_name().as_ref() {
+                        // Ignore private RDF copies in application extensions and references
+                        // describing another subject in the same annotation.
+                        name if owner == Owner::Model && depth == level + 1 && !empty => {
+                            model_rdf = name == "RDF";
+                            omitted_metadata |= !model_rdf;
+                        }
+                        name if owner == Owner::Model && depth == level + 2 && !empty => {
+                            let about = attr(e, "rdf:about")?;
+                            model_subject = model_rdf && name == "Description" && about == model_about;
+                            omitted_metadata |= !model_subject;
+                        }
+                        "li" if owner != Owner::Model || model_subject => {
+                            if let Some((ns, id)) = attr(e, "rdf:resource")?.as_deref().and_then(miriam) {
+                                let target = match owner {
+                                    Owner::Species => species.last_mut().map(|s| &mut s.metabolite.annotation),
+                                    Owner::Reaction => reactions.last_mut().map(|r| &mut r.annotation),
+                                    Owner::GeneProduct => genes.last_mut().map(|g| &mut g.annotation),
+                                    Owner::Model => Some(&mut model.annotation),
+                                    Owner::None => None,
+                                };
+                                if let Some(a) = target {
+                                    let ids = a.entry(ns).or_default();
+                                    // Several model qualifiers can identify the same resource.
+                                    if owner != Owner::Model || !ids.contains(&id) {
+                                        ids.push(id);
+                                    }
+                                }
+                            } else if owner == Owner::Model {
+                                omitted_metadata = true;
+                            }
+                        }
+                        name if owner == Owner::Model => {
+                            // The flat COBRA map cannot encode provenance or RDF qualifiers.
+                            omitted_metadata |= !matches!(name, "RDF" | "Description" | "Bag" | "is");
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 // In a standard SBML document, direct children of model are at depth 3.
                 if !empty && depth == 3 && matches!(e.local_name().as_ref(), "notes" | "annotation") {
-                    omitted_metadata = true;
+                    owner = Owner::Model;
                 }
                 let sbo = attr(e, "sboTerm")?;
                 match e.local_name().as_ref() {
-                    "math" if !in_notes && !in_annotation => omitted_math = true,
+                    "submodel" | "modelDefinition" | "externalModelDefinition" => {
+                        return Err(sbml_error("SBML submodels are unsupported. Flatten the document before importing it."));
+                    }
+                    "math" => omitted_math = true,
                     "model" => {
-                        model_id = attr(e, "id")?.unwrap_or_default();
-                        model_name = attr(e, "name")?.unwrap_or_default();
+                        model.id = attr(e, "id")?.unwrap_or_default();
+                        model.name = attr(e, "name")?.unwrap_or_default();
+                        model_about = attr(e, "metaid")?.map(|id| format!("#{id}"));
+                        if let Some(t) = sbo {
+                            model.annotation.insert("sbo".into(), vec![t]);
+                        }
                     }
                     "compartment" => compartments
                         .push(Compartment { id: attr(e, "id")?.unwrap_or_default(), name: attr(e, "name")?.unwrap_or_default() }),
@@ -393,20 +449,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                         }
                     }
                     "notes" if !empty => in_notes = true,
-                    "annotation" if !empty => in_annotation = true,
-                    "li" if in_annotation => {
-                        if let Some((ns, id)) = attr(e, "rdf:resource")?.as_deref().and_then(miriam) {
-                            let target = match owner {
-                                Owner::Species => species.last_mut().map(|s| &mut s.metabolite.annotation),
-                                Owner::Reaction => reactions.last_mut().map(|r| &mut r.annotation),
-                                Owner::GeneProduct => genes.last_mut().map(|g| &mut g.annotation),
-                                Owner::None => None,
-                            };
-                            if let Some(a) = target {
-                                a.entry(ns).or_default().push(id);
-                            }
-                        }
-                    }
+                    "annotation" if !empty => annotation_depth = Some(depth),
                     _ => {}
                 }
             }
@@ -426,13 +469,46 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                 }
             }
             Event::End(e) => match e.local_name().as_ref() {
+                _ if annotation_depth.is_some() => {
+                    if annotation_depth == Some(depth + 1) {
+                        annotation_depth = None;
+                        if owner == Owner::Model {
+                            owner = Owner::None;
+                        }
+                    } else if annotation_depth == Some(depth) {
+                        model_rdf = false;
+                    } else if annotation_depth == depth.checked_sub(1) {
+                        model_subject = false;
+                    }
+                }
+                name if in_notes => {
+                    if owner == Owner::Model {
+                        if let Some((key, value)) = line.trim().split_once(':')
+                            && !key.trim().is_empty()
+                            && name == "p"
+                        {
+                            omitted_metadata |= model.notes.insert(key.trim().into(), parse_note(value.trim())).is_some();
+                        } else if !line.trim().is_empty() {
+                            omitted_metadata = true;
+                        }
+                        if name == "notes" {
+                            owner = Owner::None;
+                        }
+                    } else {
+                        note_line(&line, owner, &mut species, &mut reactions, &mut genes)?;
+                    }
+                    line.clear();
+                    if name == "notes" {
+                        in_notes = false;
+                    }
+                }
+
                 "reaction" => {
                     in_reaction = false;
                     owner = Owner::None;
                 }
                 "species" | "geneProduct" => owner = Owner::None,
                 "listOfReactants" | "listOfProducts" => side = 0.0,
-                "annotation" => in_annotation = false,
                 name @ ("and" | "or") if in_gpa => {
                     let (and, terms) = gpr_stack.pop().unwrap();
                     let node = match terms.len() {
@@ -450,13 +526,6 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
                         r.fbc_gpr = top.pop();
                     }
                 }
-                name if in_notes => {
-                    note_line(&line, owner, &mut species, &mut reactions, &mut genes)?;
-                    line.clear();
-                    if name == "notes" {
-                        in_notes = false;
-                    }
-                }
                 _ => {}
             },
             _ => {}
@@ -466,11 +535,11 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         return Err(sbml_error("no reactions found"));
     }
 
-    if omitted_metadata {
-        warnings.insert(0, "SBML model-level notes or annotations will be omitted.".into());
-    }
     if omitted_math {
-        warnings.insert(0, "SBML contains equations that Fluxome ignores. Conversion will discard them.".into());
+        warnings.push("SBML contains equations that Fluxome ignores. Conversion will discard them.".into());
+    }
+    if omitted_metadata {
+        warnings.push("SBML model-level metadata may lose formatting, history and relationship qualifiers.".into());
     }
 
     // ---- assemble ----------------------------------------------------------
@@ -478,21 +547,26 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         let id = if options.strip_prefixes { id.strip_prefix(prefix).unwrap_or(id) } else { id };
         if options.decode_ids { decode(id) } else { id.to_string() }
     };
-    let mut model = Model::new(clean(&model_id, ""));
-    model.name = model_name;
+    model.id = clean(&model.id, "");
+    let compartment_ids = clean_ids(
+        compartments.iter().map(|c| c.id.as_str()).chain(species.iter().map(|s| s.metabolite.compartment.as_str())),
+        |id| clean(id, ""),
+        &mut warnings,
+    );
     model.compartments =
-        compartments.into_iter().map(|c: Compartment| Compartment { id: clean(&c.id, ""), name: c.name }).collect();
+        compartments.iter().map(|c| Compartment { id: compartment_ids[c.id.as_str()].clone(), name: c.name.clone() }).collect();
 
     let boundary: HashSet<&str> = species.iter().filter(|s| s.boundary).map(|s| s.metabolite.id.as_str()).collect();
     let met_ids =
-        clean_ids(species.iter().filter(|s| !s.boundary).map(|s| s.metabolite.id.as_str()), "M_", &clean, &mut warnings);
-    let gene_ids = clean_ids(genes.iter().map(|g| g.id.as_str()), "G_", &clean, &mut warnings);
-    let rxn_ids = clean_ids(reactions.iter().map(|r| r.id.as_str()), "R_", &clean, &mut warnings);
+        clean_ids(species.iter().filter(|s| !s.boundary).map(|s| s.metabolite.id.as_str()), |id| clean(id, "M_"), &mut warnings);
+    let gene_ids = clean_ids(genes.iter().map(|g| g.id.as_str()), |id| clean(id, "G_"), &mut warnings);
+    let rxn_ids = clean_ids(reactions.iter().map(|r| r.id.as_str()), |id| clean(id, "R_"), &mut warnings);
+    let constraint_ids = clean_ids(constraints.iter().map(|c| c.id.as_str()), |id| clean(id, ""), &mut warnings);
     for s in &species {
         if !s.boundary {
             let mut m = s.metabolite.clone();
             m.id = met_ids[m.id.as_str()].clone();
-            m.compartment = clean(&m.compartment, "");
+            m.compartment = compartment_ids[m.compartment.as_str()].clone();
             model.add_metabolite(m)?;
         }
     }
@@ -584,7 +658,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     }
     for c in &constraints {
         if let Some(mut k) = constraint(c, &parameters, &rxn_ids, &model, &mut warnings) {
-            k.id = clean(&k.id, "");
+            k.id = constraint_ids[c.id.as_str()].clone();
             model.add_constraint(k)?;
         }
     }
@@ -596,6 +670,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
             }
         }
     }
+    model.validate()?;
     Ok(SbmlRead { model, warnings })
 }
 
@@ -603,7 +678,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
 fn constraint(
     c: &RawConstraint,
     parameters: &HashMap<String, f64>,
-    rxn_ids: &HashMap<&str, String>,
+    rxn_ids: &indexmap::IndexMap<&str, String>,
     model: &Model,
     warnings: &mut Vec<String>,
 ) -> Option<Constraint> {
@@ -637,32 +712,6 @@ fn constraint(
         reactions.push((j, a));
     }
     Some(Constraint { id: c.id.clone(), name: c.name.clone(), reactions, lower_bound, upper_bound })
-}
-
-/// Cleaned ids by original id. Where cleaning would make two ids equal
-/// (`M_ADP` and `ADP`), those keep their original ids.
-fn clean_ids<'a>(
-    ids: impl Iterator<Item = &'a str>,
-    prefix: &str,
-    clean: &impl Fn(&str, &str) -> String,
-    warnings: &mut Vec<String>,
-) -> HashMap<&'a str, String> {
-    let ids: Vec<&str> = ids.collect();
-    let mut count: HashMap<String, usize> = HashMap::new();
-    for id in &ids {
-        *count.entry(clean(id, prefix)).or_default() += 1;
-    }
-    ids.into_iter()
-        .map(|id| {
-            let c = clean(id, prefix);
-            if count[&c] > 1 && c != id {
-                warnings.push(format!("id {id} kept as is: cleaning it gives {c}, which is taken"));
-                (id, id.to_string())
-            } else {
-                (id, c)
-            }
-        })
-        .collect()
 }
 
 fn parse_charge(id: &str, text: &str) -> Result<i32, Error> {
@@ -891,6 +940,19 @@ struct Params {
 }
 
 impl Params {
+    /// Unprefixed IDs share the SBML namespace with generated M_, R_ and G_
+    /// IDs. Escape the original instead of adding a suffix that changes it.
+    fn unprefixed(&mut self, original: &str) -> Result<String, Error> {
+        let mut id = sid("", original);
+        if !self.used.insert(id.clone()) {
+            id = original.chars().map(|c| format!("__{}__", c as u32)).collect();
+            if !self.used.insert(id.clone()) {
+                return Err(sbml_error(format!("cannot encode {original:?} as a unique SBML id")));
+            }
+        }
+        Ok(id)
+    }
+
     /// `base`, or `base_2`, `base_3`, ... if taken.
     fn fresh(&mut self, base: String) -> String {
         let mut id = base.clone();
@@ -940,25 +1002,30 @@ impl Params {
 /// `"sbo"` annotation as `sboTerm`. Species compartments missing from
 /// [`Model::compartments`] are added to the file's compartments.
 pub fn to_string(model: &Model) -> Result<String, Error> {
+    model.validate()?;
     if model.reactions.is_empty() {
         return Err(sbml_error("SBML export requires at least one reaction"));
     }
     let met_ids: Vec<String> = model.metabolites.iter().map(|m| sid("M_", &m.id)).collect();
     let rxn_ids: Vec<String> = model.reactions.iter().map(|r| sid("R_", &r.id)).collect();
     let gene_ids: Vec<String> = model.genes.iter().map(|g| sid("G_", &g.id)).collect();
-    let constraint_ids: Vec<String> = model.constraints.iter().map(|c| sid("", &c.id)).collect();
-    let model_id = if model.id.is_empty() { String::new() } else { sid("", &model.id) };
-    let mut compartments: Vec<(&str, &str)> = model.compartments.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    let mut params = Params { list: Vec::new(), shared: Vec::new(), used: HashSet::new() };
+    params.used.extend(met_ids.iter().chain(&rxn_ids).chain(&gene_ids).cloned());
+    params.used.insert(UNITS.to_string());
+    let model_id = params.unprefixed(&model.id)?;
+    let constraint_ids = model.constraints.iter().map(|c| params.unprefixed(&c.id)).collect::<Result<Vec<_>, _>>()?;
+    let mut compartments = indexmap::IndexMap::new();
+    for c in &model.compartments {
+        if compartments.insert(c.id.as_str(), (c.name.as_str(), params.unprefixed(&c.id)?)).is_some() {
+            return Err(sbml_error(format!("duplicate compartment {:?}", c.id)));
+        }
+    }
     for m in &model.metabolites {
-        if !m.compartment.is_empty() && !compartments.iter().any(|c| c.0 == m.compartment) {
-            compartments.push((&m.compartment, ""));
+        if !m.compartment.is_empty() && !compartments.contains_key(m.compartment.as_str()) {
+            compartments.insert(&m.compartment, ("", params.unprefixed(&m.compartment)?));
         }
     }
 
-    let mut params = Params { list: Vec::new(), shared: Vec::new(), used: HashSet::new() };
-    params.used.extend(met_ids.iter().chain(&rxn_ids).chain(&gene_ids).chain(&constraint_ids).cloned());
-    params.used.extend(compartments.iter().map(|c| sid("", c.0)));
-    params.used.extend([model_id.clone(), UNITS.to_string()]);
     for (id, value) in [("cobra_default_lb", -1000.0), ("cobra_default_ub", 1000.0), ("cobra_0_bound", 0.0)] {
         params.add_shared(id, value);
     }
@@ -1011,7 +1078,13 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
             ("groups:required", if groups { "false" } else { "" }),
         ],
     );
-    x.start("model", &[("id", &model_id), ("name", &model.name), ("fbc:strict", "true")]);
+    let (sbo, refs) = split_annotation(&model.annotation);
+    let metaid = if refs.is_empty() { "" } else { "meta_model" };
+    x.start("model", &[("id", &model_id), ("name", &model.name), ("fbc:strict", "true"), ("metaid", metaid), ("sboTerm", sbo)]);
+    x.notes(&model.notes);
+    if !refs.is_empty() {
+        x.annotation(metaid, &refs);
+    }
 
     x.start("listOfUnitDefinitions", &[]);
     x.start("unitDefinition", &[("id", UNITS)]);
@@ -1026,8 +1099,8 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
 
     if !compartments.is_empty() {
         x.start("listOfCompartments", &[]);
-        for (id, name) in &compartments {
-            x.empty("compartment", &[("id", &sid("", id)), ("name", name), ("constant", "true")]);
+        for (name, id) in compartments.values() {
+            x.empty("compartment", &[("id", id), ("name", name), ("constant", "true")]);
         }
         x.end("listOfCompartments");
     }
@@ -1037,13 +1110,13 @@ pub fn to_string(model: &Model) -> Result<String, Error> {
         for (m, id) in model.metabolites.iter().zip(&met_ids) {
             let (sbo, refs) = split_annotation(&m.annotation);
             let charge = m.charge.map(|c| c.to_string()).unwrap_or_default();
-            let compartment = if m.compartment.is_empty() { String::new() } else { sid("", &m.compartment) };
+            let compartment = compartments.get(m.compartment.as_str()).map_or("", |(_, id)| id.as_str());
             let attrs = [
                 ("id", id.as_str()),
                 ("metaid", if refs.is_empty() { "" } else { id }),
                 ("sboTerm", sbo),
                 ("name", &m.name),
-                ("compartment", &compartment),
+                ("compartment", compartment),
                 ("hasOnlySubstanceUnits", "false"),
                 ("boundaryCondition", "false"),
                 ("constant", "false"),

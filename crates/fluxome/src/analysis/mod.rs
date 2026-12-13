@@ -94,13 +94,7 @@ impl<A: Threaded, B: Threaded> Threaded for (A, B) {
 
 /// The model's problem with `solver`, or the default solver.
 pub(crate) fn problem_for(model: &Model, solver: Option<Solver>) -> Result<FluxProblem, Error> {
-    match solver {
-        Some(s) => FluxProblem::with_solver(model, s),
-        None => {
-            crate::problem::check_lp(model)?;
-            Ok(FluxProblem::new(model))
-        }
-    }
+    FluxProblem::with_solver(model, solver.unwrap_or_else(crate::solver::default_solver))
 }
 
 /// Adds the row that keeps the problem's objective within `fraction` of its

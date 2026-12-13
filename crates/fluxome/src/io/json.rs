@@ -60,6 +60,10 @@ struct JsonModel {
     id: String,
     #[serde(default, deserialize_with = "text", skip_serializing_if = "String::is_empty")]
     name: String,
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
+    annotation: Map<String, Value>,
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "Map::is_empty")]
+    notes: Map<String, Value>,
     #[serde(default, deserialize_with = "unique_map")]
     compartments: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Direction::is_max")]
@@ -269,6 +273,8 @@ pub fn parse(text: &str) -> Result<Model, Error> {
     let json: JsonModel = serde_json::from_str(text)?;
     let mut model = Model::new(json.id);
     model.name = json.name;
+    model.annotation = annotation_from(json.annotation);
+    model.notes = notes_from(json.notes);
     model.maximize = json.objective_direction.is_max();
     model.compartments = json
         .compartments
@@ -327,14 +333,18 @@ pub fn parse(text: &str) -> Result<Model, Error> {
             upper_bound: or_infinite(c.upper_bound, f64::INFINITY),
         })?;
     }
+    model.validate()?;
     Ok(model)
 }
 
 pub fn to_string(model: &Model) -> Result<String, Error> {
+    model.validate()?;
     let json = JsonModel {
         objective_direction: if model.maximize { Direction::Max } else { Direction::Min },
         id: model.id.clone(),
         name: model.name.clone(),
+        annotation: annotation_to(&model.annotation),
+        notes: notes_to(&model.notes),
         compartments: model.compartments.iter().map(|c| (c.id.clone(), Value::String(c.name.clone()))).collect(),
         metabolites: model
             .metabolites

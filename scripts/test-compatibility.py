@@ -91,3 +91,29 @@ with TemporaryDirectory() as directory:
     x, y = json.loads(back.read_text())["metabolites"]
     assert x["charge"] == -1 and "charge" not in y
     assert "notes" not in x and x["annotation"] == {"hmdb": "b"}
+
+    # Compare file-level metadata to what independent writers and readers see.
+    model.annotation = {"pubmed": ["12345", "67890"]}
+    model.notes = {"source": "archive"}
+    for source, target in [("json", "xml"), ("xml", "json")]:
+        src, dest = root / f"meta.{source}", root / f"converted.{target}"
+        formats[source][0](model, str(src))
+        subprocess.run([cli, "convert", src, dest], check=True)
+        check(dest)
+        back = formats[target][1](str(dest))
+        assert back.notes == model.notes
+        assert back.annotation == model.annotation
+
+    # A model ID and compartment can collide with generated reaction/species IDs.
+    data = json.loads((root / "meta.json").read_text())
+    data["reactions"][0]["id"] = "row"
+    data["id"] = "R_row"
+    data["compartments"] = {"M_x_c": "cell"}
+    for item in data["metabolites"]:
+        item["compartment"] = "M_x_c"
+    src, dest = root / "collision.json", root / "collision.xml"
+    src.write_text(json.dumps(data))
+    subprocess.run([cli, "convert", src, dest], check=True)
+    doc = libsbml.readSBML(str(dest))
+    doc.checkConsistency()
+    assert doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR) == 0, doc.getErrorLog().toString()

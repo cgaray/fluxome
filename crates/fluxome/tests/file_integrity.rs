@@ -192,3 +192,88 @@ fn unsupported_sbml_content_warns_once_per_category() {
     assert!(read.warnings.iter().any(|s| s.contains("equations")));
     assert!(read.warnings.iter().any(|s| s.contains("model-level")));
 }
+
+#[test]
+fn model_metadata_survives_json_and_sbml() {
+    let text = r#"{"id":"demo","annotation":{"sbo":"SBO:0000001","doi":"10.123/a","custom":["A","B"]},
+        "notes":{"source":"a & b","ids":["a","b"]},"reactions":[{"id":"r","notes":{"source":"other"}}]}"#;
+    let m = io::json::parse(text).unwrap();
+    let xml = io::sbml::to_string(&m).unwrap();
+    let read = io::sbml::parse_with(&xml, &Default::default()).unwrap();
+    assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+    let result: serde_json::Value = serde_json::from_str(&io::json::to_string(&read.model).unwrap()).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(result["annotation"], expected["annotation"]);
+    assert_eq!(result["notes"], expected["notes"]);
+    assert_eq!(result["reactions"][0]["notes"]["source"], "other");
+}
+
+#[test]
+fn cleanup_keeps_chained_collisions_and_their_references_distinct() {
+    let xml = r#"<sbml><model>
+        <compartment id="a"/><compartment id="__97__"/>
+        <species id="M_x" compartment="a"/><species id="x" compartment="__97__"/><species id="M_M_x"/>
+        <reaction id="R_R_y"><listOfProducts><speciesReference species="M_M_x"/></listOfProducts></reaction>
+        <reaction id="R_y"/><reaction id="y"/><reaction id="R_keep"/>
+    </model></sbml>"#;
+    let m = io::sbml::parse(xml).unwrap();
+    assert_eq!(m.reaction_index("R_R_y"), Some(0));
+    assert_eq!(m.reaction_index("R_y"), Some(1));
+    assert_eq!(m.reaction_index("y"), Some(2));
+    assert_eq!(m.reaction_index("keep"), Some(3));
+    assert_eq!(m.metabolites()[1].compartment, "__97__");
+    assert_eq!(m.compartments()[1].id, "__97__");
+    assert_eq!(m.metabolite_index("M_M_x"), Some(m.reactions()[0].metabolites[0].0));
+}
+
+#[test]
+fn only_standard_model_references_belong_to_the_model() {
+    let xml = r##"<sbml><model metaid="top"><annotation>
+        <extension><reaction id="phantom"/><rdf:RDF><rdf:Description rdf:about="#top"><rdf:li rdf:resource="https://identifiers.org/x/private"/></rdf:Description></rdf:RDF></extension>
+        <rdf:RDF><rdf:Description rdf:about="#top"><bqbiol:is><rdf:Bag>
+        <rdf:li rdf:resource="https://identifiers.org/doi:10.123/foo"/>
+        </rdf:Bag></bqbiol:is></rdf:Description>
+        <rdf:Description rdf:about="#else"><rdf:li rdf:resource="https://identifiers.org/x/unrelated"/></rdf:Description></rdf:RDF>
+    </annotation><reaction id="r"/></model></sbml>"##;
+    let m = io::sbml::parse(xml).unwrap();
+    assert_eq!(m.num_reactions(), 1);
+    assert_eq!(m.annotation.len(), 1);
+    assert_eq!(m.annotation["doi"], ["10.123/foo"]);
+}
+
+#[test]
+fn coefficient_overflow_leaves_indexes_unchanged() {
+    let mut m = example();
+    let terms = vec![(0, f64::MAX), (0, f64::MAX)];
+    let r = fluxome::Reaction { id: "too_big".into(), metabolites: terms.clone(), ..Default::default() };
+    let c = fluxome::Constraint { id: "too_big".into(), reactions: terms, ..Default::default() };
+    assert!(m.add_reaction(r).is_err());
+    assert!(m.add_constraint(c).is_err());
+    assert_eq!(m.reaction_index("too_big"), None);
+    assert_eq!(m.constraint_index("too_big"), None);
+}
+
+#[test]
+fn unprefixed_ids_cannot_shadow_generated_ids() {
+    let mut m = example();
+    m.id = "R_r".into();
+    m.compartments_mut()[0].id = "M_x".into();
+    m.metabolites_mut()[0].compartment = "M_x".into();
+    let xml = io::sbml::to_string(&m).unwrap();
+    assert_eq!(xml.matches(" id=\"R_r\"").count(), 1);
+    assert_eq!(xml.matches(" id=\"M_x\"").count(), 1);
+    let back = io::sbml::parse(&xml).unwrap();
+    assert_eq!(back.id, m.id);
+    assert_eq!(back.compartments(), m.compartments());
+    assert_eq!(back.metabolites(), m.metabolites());
+}
+
+#[test]
+fn separate_sbml_scopes_are_never_combined() {
+    let xml = r#"<sbml xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1">
+        <model><reaction id="one"/><comp:listOfSubmodels>
+        <comp:submodel comp:id="sub" comp:modelRef="other"/></comp:listOfSubmodels></model>
+        <comp:listOfModelDefinitions><comp:modelDefinition id="other"><reaction id="two"/>
+        </comp:modelDefinition></comp:listOfModelDefinitions></sbml>"#;
+    assert!(io::sbml::parse(xml).unwrap_err().to_string().contains("submodels"));
+}

@@ -241,6 +241,28 @@ impl PyModel {
         self.edit().name = name;
     }
 
+    /// Model cross-references. Assign the edited dictionary to save changes.
+    #[getter]
+    fn annotation(&self) -> BTreeMap<String, Text> {
+        annotation_out(&self.inner.annotation)
+    }
+
+    #[setter]
+    fn set_annotation(&mut self, value: BTreeMap<String, Text>) {
+        self.edit().annotation = annotation_in(value);
+    }
+
+    /// Model notes. Assign the edited dictionary to save changes.
+    #[getter]
+    fn notes(&self) -> BTreeMap<String, Text> {
+        notes_out(&self.inner.notes)
+    }
+
+    #[setter]
+    fn set_notes(&mut self, value: BTreeMap<String, Text>) {
+        self.edit().notes = notes_in(value);
+    }
+
     /// The reactions: `model.reactions["PGK"]`, `len(model.reactions)`,
     /// `for r in model.reactions`.
     #[getter]
@@ -598,6 +620,11 @@ impl PyModel {
             })
             .or_raise()?;
         Ok(PySamples { inner: s })
+    }
+
+    /// Raise ValueError for inconsistent IDs, references, bounds or coefficients.
+    fn validate(&self) -> PyResult<()> {
+        self.inner.validate().or_raise()
     }
 
     /// Quality checks (mass and charge balance, energy cycles, blocked
@@ -1265,11 +1292,8 @@ impl PyReaction {
 
     fn set_bounds(&self, py: Python<'_>, lower: Option<f64>, upper: Option<f64>) -> PyResult<()> {
         self.write(py, |m, j| {
-            let r = &mut m.reactions_mut()[j];
-            let (lo, hi) = (lower.unwrap_or(r.lower_bound), upper.unwrap_or(r.upper_bound));
-            check_bounds(&r.id, lo, hi)?;
-            (r.lower_bound, r.upper_bound) = (lo, hi);
-            Ok(())
+            let r = &m.reactions()[j];
+            m.set_bounds(j, (lower.unwrap_or(r.lower_bound), upper.unwrap_or(r.upper_bound))).or_raise()
         })
     }
 }
