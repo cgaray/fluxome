@@ -26,7 +26,8 @@ use std::ops::Index;
 
 use crate::analysis::moma::model_objective;
 use crate::analysis::problem_for;
-use crate::expression::{Combine, Expression, quantile, sum};
+use crate::expression::{Combine, Expression, sum};
+use crate::stats::quantile;
 use crate::{Error, Model, Solution, Solver};
 
 /// iMAT; see [`Model::imat`].

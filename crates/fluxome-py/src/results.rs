@@ -399,16 +399,17 @@ impl PySamples {
         Ok(self.inner.column(j).or_raise()?.to_vec())
     }
 
+    /// Mean, or NaN for an empty sample.
     fn mean(&self, reaction: &str) -> PyResult<f64> {
         self.inner.mean(reaction).or_raise()
     }
 
-    /// The sample standard deviation.
+    /// Sample standard deviation, or NaN for fewer than two observations.
     fn std(&self, reaction: &str) -> PyResult<f64> {
         self.inner.std_dev(reaction).or_raise()
     }
 
-    /// The `q` quantile, `q` in `[0, 1]`, interpolated as numpy does.
+    /// The `q` quantile, `q` in `[0, 1]`, interpolated as numpy does. Empty samples return NaN.
     fn quantile(&self, reaction: &str, q: f64) -> PyResult<f64> {
         self.inner.quantile(reaction, q).or_raise()
     }

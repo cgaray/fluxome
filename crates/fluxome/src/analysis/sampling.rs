@@ -655,34 +655,24 @@ impl Samples {
         Ok(&columns[j * s..(j + 1) * s])
     }
 
-    /// A reaction's mean flux.
+    /// A reaction's mean flux, or NaN for an empty sample.
     pub fn mean(&self, reaction: impl Key) -> Result<f64, Error> {
-        let c = self.column(reaction)?;
-        Ok(c.iter().sum::<f64>() / c.len() as f64)
+        Ok(crate::stats::mean(self.column(reaction)?))
     }
 
-    /// A reaction's sample standard deviation.
+    /// Sample standard deviation, or NaN for fewer than two observations.
     pub fn std_dev(&self, reaction: impl Key) -> Result<f64, Error> {
-        let c = self.column(reaction)?;
-        let mean = c.iter().sum::<f64>() / c.len() as f64;
-        Ok((c.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (c.len() as f64 - 1.0)).sqrt())
+        Ok(crate::stats::std_dev(self.column(reaction)?))
     }
 
     /// The `q` quantile of a reaction's flux, `q` in `[0, 1]`, interpolating
     /// linearly between samples (numpy's default): `quantile("PGK", 0.5)`
-    /// is the median.
+    /// is the median. Empty samples return NaN.
     pub fn quantile(&self, reaction: impl Key, q: f64) -> Result<f64, Error> {
         if !(0.0..=1.0).contains(&q) {
             return Err(Error::Model(format!("quantile {q} is not in [0, 1]")));
         }
-        let mut c = self.column(reaction)?.to_vec();
-        if c.is_empty() {
-            return Ok(f64::NAN);
-        }
-        c.sort_by(f64::total_cmp);
-        let at = q * (c.len() - 1) as f64;
-        let (i, frac) = (at.floor() as usize, at.fract());
-        Ok(if i + 1 < c.len() { c[i] + frac * (c[i + 1] - c[i]) } else { c[i] })
+        Ok(crate::stats::quantile(self.column(reaction)?.iter().copied(), q).unwrap_or(f64::NAN))
     }
 }
 
@@ -710,6 +700,44 @@ impl<'s> IntoIterator for &'s Samples {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn column(data: &[f64]) -> Samples {
+        Samples { ids: Ids::from_iter("item", ["x"]), reactions: 1, data: data.to_vec(), columns: OnceLock::new() }
+    }
+
+    #[test]
+    fn undefined_statistics_are_nan() {
+        let empty = column(&[]);
+        assert!(empty.mean(0).unwrap().is_nan());
+        assert!(empty.quantile(0, 0.5).unwrap().is_nan());
+        assert!(empty.std_dev(0).unwrap().is_nan());
+        assert!(column(&[1.0]).std_dev(0).unwrap().is_nan());
+    }
+
+    #[test]
+    fn mean_preserves_small_terms_and_avoids_overflow() {
+        assert_eq!(column(&[1e16, 1.0, -1e16]).mean(0).unwrap(), 1.0 / 3.0);
+        assert_eq!(column(&[f64::MAX; 3]).mean(0).unwrap(), f64::MAX);
+    }
+
+    #[test]
+    fn sample_deviation_handles_offsets_and_extreme_scales() {
+        assert_eq!(column(&[0.1; 3]).std_dev(0).unwrap(), 0.0);
+        // Two observations have sample deviation |x - y| / sqrt(2).
+        for (x, y) in [(1e12, 1e12 + 0.0001220703125), (1e-200, 2e-200), (-1e308, 1e308)] {
+            let sd = column(&[x, y]).std_dev(0).unwrap();
+            let expected = if x == -1e308 { 1e308 * 2f64.sqrt() } else { (y - x) / 2f64.sqrt() };
+            assert!((sd / expected - 1.0).abs() < 1e-14, "{sd} vs {expected}");
+        }
+    }
+
+    #[test]
+    fn quantiles_stay_between_extreme_endpoints() {
+        let s = column(&[f64::MAX, -f64::MAX]);
+        assert_eq!(s.quantile(0, 0.0).unwrap(), -f64::MAX);
+        assert_eq!(s.quantile(0, 0.5).unwrap(), 0.0);
+        assert_eq!(s.quantile(0, 1.0).unwrap(), f64::MAX);
+    }
 
     #[test]
     fn projection_lands_on_the_equalities() {

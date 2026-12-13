@@ -4,6 +4,7 @@
 import copy
 import errno
 import math
+import statistics
 import threading
 import time
 import warnings
@@ -479,13 +480,23 @@ def test_moma_and_room(model):
     assert 9 < room["direct"].objective <= 10 + 1e-6
 
 
+def test_undefined_sample_statistics(model):
+    empty = model.sample(0)
+    assert math.isnan(empty.mean("PGK"))
+    assert math.isnan(empty.std("PGK"))
+    assert math.isnan(empty.quantile("PGK", 0.5))
+    assert math.isnan(model.sample(1).std("PGK"))
+
+
 def test_sampling(model):
     s = model.sample(100, thinning=20)
     assert s.shape == (100, 95) and len(s) == 100
     assert s.reaction_ids == model.reactions.ids()
     pgk = s["PGK"]
     assert len(pgk) == 100
-    assert s.mean("PGK") == pytest.approx(sum(pgk) / 100, abs=1e-9)
+    assert s.mean("PGK") == pytest.approx(statistics.mean(pgk), rel=1e-12, abs=1e-12)
+    assert s.std("PGK") == pytest.approx(statistics.stdev(pgk), rel=1e-12)
+    assert s.quantile("PGK", 0.5) == pytest.approx(statistics.median(pgk), rel=1e-12)
     assert s.quantile("PGK", 0.0) == min(pgk) and s.quantile("PGK", 1.0) == max(pgk)
     assert s.std("PGI") > 0.1
     assert all(v >= 8.39 - 1e-6 for v in s["ATPM"])
