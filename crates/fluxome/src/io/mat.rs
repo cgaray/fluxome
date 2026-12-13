@@ -41,11 +41,11 @@
 //! above; others are dropped.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 
 use flate2::Compression;
-use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use flate2::{Decompress, FlushDecompress, Status};
 
 use crate::{Annotation, Compartment, Constraint, Error, Gene, Metabolite, Model, Reaction};
 
@@ -216,7 +216,10 @@ fn indices(ty: u32, data: &[u8], big: bool) -> Result<Vec<usize>, Error> {
 }
 
 /// The array in a `miMATRIX` element's data, and its name.
-fn parse_matrix(data: &[u8], big: bool) -> Result<(String, Value), Error> {
+fn parse_matrix(data: &[u8], big: bool, depth: usize) -> Result<(String, Value), Error> {
+    if depth > 64 {
+        return Err(mat_error("MAT arrays nested more than 64 levels"));
+    }
     if data.is_empty() {
         return Ok((String::new(), Value::Numeric { dims: vec![0, 0], data: Vec::new() }));
     }
@@ -238,7 +241,7 @@ fn parse_matrix(data: &[u8], big: bool) -> Result<(String, Value), Error> {
     let count = dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d)).ok_or_else(|| mat_error("array too large"))?;
     let matrix = |r: &mut Reader| -> Result<Value, Error> {
         match r.expect("an element")? {
-            (MI_MATRIX, d) => Ok(parse_matrix(d, big)?.1),
+            (MI_MATRIX, d) => Ok(parse_matrix(d, big, depth + 1)?.1),
             (ty, _) => Err(mat_error(format!("expected an array, found data type {ty}"))),
         }
     };
@@ -310,15 +313,25 @@ fn parse_matrix(data: &[u8], big: bool) -> Result<(String, Value), Error> {
     Ok((name, value))
 }
 
-fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
+// A Read adapter can report EOF before zlib has verified the checksum.
+// Require StreamEnd and share one expansion budget across all variables.
+fn decompress(data: &[u8], remaining: &mut usize) -> Result<Vec<u8>, Error> {
+    let mut z = Decompress::new(true);
     let mut out = Vec::new();
-    // MATLAB's compressed streams sometimes end badly; what was read is kept
-    if let Err(e) = ZlibDecoder::new(data).read_to_end(&mut out)
-        && out.is_empty()
-    {
-        return Err(mat_error(format!("compressed data: {e}")));
+    let mut buf = [0; 16384];
+    loop {
+        let (start, written) = (z.total_in(), z.total_out());
+        let status = z.decompress(&data[start as usize..], &mut buf, FlushDecompress::None).map_err(mat_error)?;
+        let n = (z.total_out() - written) as usize;
+        *remaining = remaining.checked_sub(n).ok_or_else(|| mat_error("compressed MAT data exceeds 512 MiB"))?;
+        out.extend_from_slice(&buf[..n]);
+        if status == Status::StreamEnd {
+            return Ok(out);
+        }
+        if n == 0 && start == z.total_in() {
+            return Err(mat_error("truncated compressed MAT data"));
+        }
     }
-    Ok(out)
 }
 
 /// The variables of a MAT-file.
@@ -340,16 +353,17 @@ fn variables(bytes: &[u8]) -> Result<Vec<(String, Value)>, Error> {
     if bytes.starts_with(b"MATLAB 7.3") || version == 0x0200 {
         return Err(v73());
     }
+    let mut remaining = super::MAX_EXPANDED;
     let mut vars = Vec::new();
     let mut r = Reader { buf: bytes, pos: 128, big };
     while let Some((ty, data)) = r.element()? {
         match ty {
-            MI_MATRIX => vars.push(parse_matrix(data, big)?),
+            MI_MATRIX => vars.push(parse_matrix(data, big, 0)?),
             MI_COMPRESSED => {
-                let inner = decompress(data)?;
+                let inner = decompress(data, &mut remaining)?;
                 let mut ir = Reader { buf: &inner, pos: 0, big };
                 if let Some((MI_MATRIX, d)) = ir.element()? {
-                    vars.push(parse_matrix(d, big)?);
+                    vars.push(parse_matrix(d, big, 0)?);
                 }
             }
             _ => {}
@@ -1268,6 +1282,19 @@ pub fn to_bytes_uncompressed(model: &Model) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compressed_variables_share_the_expansion_limit() {
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+        z.write_all(&[0; 20000]).unwrap();
+        let bytes = z.finish().unwrap();
+        let mut remaining = 40000;
+        for _ in 0..2 {
+            assert_eq!(decompress(&bytes, &mut remaining).unwrap().len(), 20000);
+        }
+        assert_eq!(remaining, 0);
+        assert!(decompress(&bytes, &mut remaining).is_err());
+    }
 
     #[test]
     fn ids_and_rules() {

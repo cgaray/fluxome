@@ -61,10 +61,22 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<(Model, Vec<String>), Erro
     })
 }
 
+// Limit expanded bytes, including concatenated gzip members.
+const MAX_EXPANDED: usize = 512 * 1024 * 1024;
+
+fn gunzip(bytes: &[u8], limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    MultiGzDecoder::new(bytes).take(limit as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("gzip expands beyond {limit} bytes")));
+    }
+    Ok(data)
+}
+
 fn decode(path: &Path, bytes: &[u8], gzipped: bool, select: impl FnOnce(&[u8]) -> Format) -> Result<(Model, Vec<String>), Error> {
-    let mut unpacked = Vec::new();
+    let unpacked;
     let data = if gzipped {
-        MultiGzDecoder::new(bytes).read_to_end(&mut unpacked).map_err(|e| Error::io(path, e))?;
+        unpacked = gunzip(bytes, MAX_EXPANDED).map_err(|e| Error::io(path, e))?;
         unpacked.as_slice()
     } else {
         bytes
@@ -256,6 +268,9 @@ mod tests {
         let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
         gz.write_all(json).unwrap();
         let compressed = gz.finish().unwrap();
+        let pair = compressed.repeat(2);
+        assert_eq!(gunzip(&pair, json.len() * 2).unwrap(), json.repeat(2));
+        assert!(gunzip(&pair, json.len() * 2 - 1).is_err());
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sample.JSON.GZ");
