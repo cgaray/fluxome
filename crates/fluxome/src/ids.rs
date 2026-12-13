@@ -1,7 +1,7 @@
 //! Ids and the [`Key`] trait: everything that names a reaction, metabolite,
 //! gene or constraint takes either its id (`"PGK"`) or its index (`3`).
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::Error;
 
@@ -9,8 +9,9 @@ use crate::Error;
 #[derive(Debug, Clone, Default)]
 pub struct Ids {
     kind: &'static str,
-    ids: Vec<String>,
-    index: HashMap<String, usize>,
+    // Share immutable names between both lookups and cloned indexes.
+    ids: Vec<Arc<str>>,
+    index: HashMap<Arc<str>, usize>,
 }
 
 impl Ids {
@@ -32,8 +33,9 @@ impl Ids {
             return None;
         }
         let i = self.ids.len();
-        self.index.insert(id.to_string(), i);
-        self.ids.push(id.to_string());
+        let id: Arc<str> = id.into();
+        self.index.insert(Arc::clone(&id), i);
+        self.ids.push(id);
         Some(i)
     }
 
@@ -60,7 +62,7 @@ impl Ids {
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.ids.iter().map(String::as_str)
+        self.ids.iter().map(AsRef::as_ref)
     }
 
     /// Resolves `key`, with an error naming the closest id if it is unknown.
@@ -76,7 +78,7 @@ impl Ids {
     /// distance, or else the only id that starts with or contains it.
     fn closest(&self, id: &str) -> Option<String> {
         if let Some(same) = self.ids.iter().find(|x| x.eq_ignore_ascii_case(id)) {
-            return Some(same.clone());
+            return Some(same.to_string());
         }
         let lower = id.to_ascii_lowercase();
         let limit = (id.chars().count() / 4).clamp(1, 3);
@@ -86,11 +88,11 @@ impl Ids {
             .map(|x| (edit_distance(&lower, &x.to_ascii_lowercase()), x))
             .filter(|(d, _)| *d <= limit)
             .min_by_key(|(d, _)| *d)
-            .map(|(_, x)| x.clone());
+            .map(|(_, x)| x.to_string());
         let only = |test: &dyn Fn(&str) -> bool| {
             let mut hits = self.ids.iter().filter(|x| test(&x.to_ascii_lowercase()));
             match (hits.next(), hits.next()) {
-                (Some(x), None) => Some(x.clone()),
+                (Some(x), None) => Some(x.to_string()),
                 _ => None,
             }
         };
@@ -162,6 +164,19 @@ impl Key for &usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloned_indexes_share_text_but_grow_independently() {
+        let ids = Ids::from_iter("item", ["a", "b"]);
+        let mut copy = ids.clone();
+        assert!(std::ptr::eq(ids.id(0), copy.id(0)));
+        assert_eq!(copy.push("a"), None);
+        assert_eq!(copy.push("c"), Some(2));
+        assert_eq!(ids.get("c"), None);
+        drop(ids);
+        assert_eq!(copy.get("b"), Some(1));
+        assert!(copy.iter().eq(["a", "b", "c"]));
+    }
 
     #[test]
     fn lookup_and_suggestions() {
