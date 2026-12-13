@@ -4,6 +4,24 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
+## 0.2.4 - 2026-12-13
+
+### Fixed
+
+- Failed ID edits now restore the original IDs by position, keeping lookups
+  consistent after duplicate IDs or panic unwinding. Other field edits and
+  changes to item order are not rolled back (#58).
+- CLI usage errors in JSON now include the missing arguments and usage
+  instructions (#57).
+
+### Changed
+
+- Cloned indexes share immutable ID strings to reduce memory use (#58).
+- Rust's `io::read_bytes` reads uploaded files and returns warnings. The
+  playground uses the same decoder as the native library (#57).
+- Python type declarations now reflect the extension's constructors,
+  copy methods and positional-only arguments (#57).
+
 ## 0.2.3 - 2026-12-12
 
 ### Fixed
