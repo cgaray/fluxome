@@ -4,6 +4,28 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
+## 0.2.5 - 2026-12-13
+
+### Fixed
+
+- Sampling with a zero objective fraction now covers the whole feasible
+  space, including reverse fluxes, just like FVA. Omit the fraction or
+  pass zero for unrestricted sampling.
+- Sample means, standard deviations and quantiles are more accurate for
+  extreme values and nearly cancelling fluxes (#67).
+- JSON, SBML and MAT conversions preserve more model metadata and
+  references. Readers reject truncated XML and damaged compressed data
+  (#62–66).
+- Python callbacks handle errors without panicking. File errors retain
+  their details, and Python type hints reflect caller-supplied defaults
+  (#60–61).
+
+### Changed
+
+- Exports warn about information the selected format cannot represent.
+  Rust callers can inspect potential losses with `write_warnings` (#64).
+- TSV output quotes fields containing tabs, quotes or line breaks (#62).
+
 ## 0.2.4 - 2026-12-13
 
 ### Fixed

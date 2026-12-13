@@ -16,7 +16,7 @@ for v in &near {
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `.fraction(f)` | none | Keep the objective within a fraction of its optimum, as FVA does. By default the objective is unconstrained. |
+| `.fraction(f)` | none | Keep the objective within a fraction of its optimum, as FVA does. Zero or no fraction leaves the objective unconstrained. |
 | `.thinning(k)` | `100` | Steps of the random walk between kept samples. |
 | `.seed(s)` | `0` | Seed of the random walk. |
 | `.solver(s)` | default | [LP solver](solvers.md) of the warmup LPs. |
