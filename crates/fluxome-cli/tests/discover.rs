@@ -87,3 +87,22 @@ fn tab_completes_the_models_ids() {
     // without a model on the line there is nothing to offer
     assert!(complete(&["fba", "nope.xml", "--knockout", "b"]).is_empty());
 }
+
+#[test]
+fn tsv_preserves_tabs_quotes_and_line_breaks() {
+    let path = std::env::temp_dir().join(format!("fluxome-tsv-{}.json", std::process::id()));
+    let name = "one\t\"two\"\r\nthree";
+    let model = serde_json::json!({"reactions": [], "metabolites": [{"id": "demo", "name": name}]});
+    std::fs::write(&path, model.to_string()).unwrap();
+    let path = path.to_str().unwrap();
+    let explicit = fluxome(&["--tsv", "find", path, "demo"]);
+    let piped = fluxome(&["find", path, "demo"]);
+    std::fs::remove_file(path).unwrap();
+    assert!(explicit.status.success() && piped.status.success());
+    assert_eq!(explicit.stdout, piped.stdout);
+    let mut reader = csv::ReaderBuilder::new().delimiter(b'\t').from_reader(&explicit.stdout[..]);
+    assert_eq!(reader.headers().unwrap(), &["kind", "id", "name", "equation"][..]);
+    let mut rows = reader.records();
+    assert_eq!(rows.next().unwrap().unwrap(), ["metabolite", "demo", name, ""][..]);
+    assert!(rows.next().is_none());
+}

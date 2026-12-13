@@ -4,7 +4,7 @@
 //! no more flux). The fixed examples elsewhere check the numbers; these
 //! check the rules on networks nobody wrote by hand.
 
-use fluxome::{Model, Solution};
+use fluxome::{Model, Solution, io};
 use proptest::prelude::*;
 
 const TOL: f64 = 1e-6;
@@ -241,4 +241,80 @@ fn generated_models_are_varied() {
     assert!(nonzero >= n / 4, "{nonzero} of {n} feasible with a nonzero optimum");
     assert!(restricting >= n / 10, "{restricting} of {n} feasible with every flux allowed to be zero");
     assert!(forced >= n / 10, "{forced} of {n} with a forced flux");
+}
+
+// These checks need no solver, so we can try more cases cheaply.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn ids_follow_first_insertion(keys in prop::collection::vec("[aAé界0-3]{1,3}", 1..80)) {
+        let mut model = Model::default();
+        let mut expected = Vec::new();
+        for key in &keys {
+            let i = expected.iter().position(|id| id == key).unwrap_or_else(|| {
+                expected.push(key.clone());
+                expected.len() - 1
+            });
+            prop_assert_eq!(model.gene_or_insert(key), i);
+            prop_assert_eq!(model.gene_index(key), Some(i));
+        }
+        prop_assert!(model.gene_ids().iter().eq(expected.iter()));
+        for (i, id) in expected.iter().enumerate() {
+            prop_assert_eq!(model.gene_ids().id(i), id);
+            prop_assert_eq!(&model.genes()[i].id, id);
+        }
+    }
+
+    #[test]
+    fn duplicate_edits_restore_the_last_committed_order(
+        n in 2..64usize, shift in any::<prop::sample::Index>(), duplicate in any::<prop::sample::Index>()
+    ) {
+        let mut model = Model::default();
+        let mut ids: Vec<_> = (0..n).map(|i| format!("item{i}")).collect();
+        for id in &ids {
+            model.gene_or_insert(id);
+        }
+        let offset = shift.index(n);
+        ids.rotate_left(offset);
+        model.genes_mut().rotate_left(offset);
+        let i = duplicate.index(n);
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut items = model.genes_mut();
+            items.reverse();
+            items[i].id = items[(i + 1) % n].id.clone();
+        }));
+        prop_assert!(failed.is_err());
+        for (j, id) in ids.iter().enumerate() {
+            prop_assert_eq!(&model.genes()[j].id, id);
+            prop_assert_eq!(model.gene_index(id), Some(j));
+            prop_assert_eq!(model.gene_ids().id(j), id);
+        }
+    }
+
+    #[test]
+    fn names_survive_escaping(name in r#"[a-z0-9é界😀&<>"' \n\r\t]{0,60}"#) {
+        for (path, text) in documents(&name) {
+            let (read, _) = io::read_bytes(path, text.as_bytes()).unwrap();
+            prop_assert_eq!(&read.name, &name, "{}", path);
+        }
+    }
+}
+
+fn documents(name: &str) -> [(&'static str, String); 2] {
+    let mut model = Model::new("example");
+    model.name = name.into();
+    model.add_reaction(fluxome::Reaction { id: "item".into(), ..Default::default() }).unwrap();
+    [("m.json", io::json::to_string(&model).unwrap()), ("m.xml", io::sbml::to_string(&model).unwrap())]
+}
+
+#[test]
+fn every_truncated_document_is_rejected() {
+    for (path, text) in documents("界 & <example>") {
+        let bytes = text.trim_end().as_bytes();
+        io::read_bytes(path, bytes).unwrap();
+        for end in 0..bytes.len() {
+            assert!(io::read_bytes(path, &bytes[..end]).is_err(), "{path} accepted {end} of {} bytes", bytes.len());
+        }
+    }
 }

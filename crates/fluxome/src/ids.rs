@@ -1,7 +1,9 @@
 //! Ids and the [`Key`] trait: everything that names a reaction, metabolite,
 //! gene or constraint takes either its id (`"PGK"`) or its index (`3`).
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
+
+use indexmap::IndexSet;
 
 use crate::Error;
 
@@ -9,9 +11,7 @@ use crate::Error;
 #[derive(Debug, Clone, Default)]
 pub struct Ids {
     kind: &'static str,
-    // Share immutable names between both lookups and cloned indexes.
-    ids: Vec<Arc<str>>,
-    index: HashMap<Arc<str>, usize>,
+    ids: IndexSet<Arc<str>>,
 }
 
 impl Ids {
@@ -20,23 +20,13 @@ impl Ids {
     }
 
     pub(crate) fn from_iter<'a>(kind: &'static str, ids: impl IntoIterator<Item = &'a str>) -> Ids {
-        let mut out = Ids::new(kind);
-        for id in ids {
-            out.push(id);
-        }
-        out
+        Ids { kind, ids: ids.into_iter().map(Arc::from).collect() }
     }
 
     /// Adds `id` at the end, returning its index, or `None` if it is taken.
     pub(crate) fn push(&mut self, id: &str) -> Option<usize> {
-        if self.index.contains_key(id) {
-            return None;
-        }
-        let i = self.ids.len();
-        let id: Arc<str> = id.into();
-        self.index.insert(Arc::clone(&id), i);
-        self.ids.push(id);
-        Some(i)
+        let (i, inserted) = self.ids.insert_full(Arc::from(id));
+        inserted.then_some(i)
     }
 
     /// What these are ids of: `"reaction"`, `"gene"`, ...
@@ -53,7 +43,7 @@ impl Ids {
     }
 
     pub fn get(&self, id: &str) -> Option<usize> {
-        self.index.get(id).copied()
+        self.ids.get_index_of(id)
     }
 
     /// The id at index `i`.
@@ -85,7 +75,7 @@ impl Ids {
         let near = self
             .ids
             .iter()
-            .map(|x| (edit_distance(&lower, &x.to_ascii_lowercase()), x))
+            .map(|x| (strsim::osa_distance(&lower, &x.to_ascii_lowercase()), x))
             .filter(|(d, _)| *d <= limit)
             .min_by_key(|(d, _)| *d)
             .map(|(_, x)| x.to_string());
@@ -98,27 +88,6 @@ impl Ids {
         };
         near.or_else(|| only(&|x| x.starts_with(&lower))).or_else(|| only(&|x| x.contains(&lower)))
     }
-}
-
-/// Edit distance, counting a swap of neighbours as one edit (`PKF` is one
-/// edit from `PFK`).
-fn edit_distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    d[0] = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let mut x = (d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1])).min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                x = x.min(d[i - 2][j - 2] + 1);
-            }
-            d[i][j] = x;
-        }
-    }
-    d[a.len()][b.len()]
 }
 
 /// An id or an index naming one entity of a model: `"PGK"`, `String`, or
@@ -166,6 +135,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repeated_ids_keep_their_first_position() {
+        let mut ids = Ids::from_iter("item", ["z", "α", "z", "Z", "α"]);
+        assert_eq!(ids.push("α"), None);
+        assert_eq!(ids.push("a"), Some(3));
+        assert!(ids.iter().eq(["z", "α", "Z", "a"]));
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(ids.get(id), Some(i));
+            assert_eq!(ids.id(i), id);
+        }
+    }
+
+    #[test]
     fn cloned_indexes_share_text_but_grow_independently() {
         let ids = Ids::from_iter("item", ["a", "b"]);
         let mut copy = ids.clone();
@@ -196,6 +177,5 @@ mod tests {
         assert_eq!(suggestion("EX_glc").as_deref(), Some("EX_glc__D_e"));
         // `P` starts two ids
         assert_eq!(suggestion("P"), None);
-        assert_eq!(edit_distance("kitten", "sitting"), 3);
     }
 }

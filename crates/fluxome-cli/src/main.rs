@@ -20,7 +20,7 @@ use fluxome::{
     Samples, Solution, Solver, Verdict,
 };
 use serde_json::{Map, Value, json};
-use style::{Align, Style, Table, band_plot, fields, heat_map, num, short};
+use style::{Align, Style, band_plot, fields, heat_map, num, short, table};
 
 #[derive(Parser)]
 #[command(name = "fluxome", version, about = "Constraint-based metabolic modeling", max_term_width = 100, after_help = examples::MAIN)]
@@ -31,6 +31,7 @@ struct Cli {
     #[arg(long, global = true, conflicts_with = "tsv")]
     json: bool,
     /// Write tab-separated values (the default when output is piped).
+    /// Fields containing tabs, quotes or line breaks use CSV-style quoting.
     #[arg(long, global = true)]
     tsv: bool,
     /// When to use color in the terminal.
@@ -699,6 +700,17 @@ impl Item {
 }
 
 impl<W: Write> Out<W> {
+    fn tsv(&mut self, write: impl FnOnce(&mut csv::Writer<&mut W>) -> csv::Result<()>) -> std::io::Result<()> {
+        // Metadata rows and data rows can have different widths.
+        let mut w = csv::WriterBuilder::new().delimiter(b'\t').flexible(true).from_writer(&mut self.w);
+        write(&mut w).map_err(|e| match e.into_kind() {
+            // Preserve BrokenPipe when a downstream reader exits early.
+            csv::ErrorKind::Io(err) => err,
+            other => std::io::Error::other(format!("{other:?}")),
+        })?;
+        w.flush()
+    }
+
     /// Reactions, metabolites and genes whose id or name contains `query`:
     /// exact ids first, then ids starting with it, then the rest.
     fn find(&mut self, m: &Model, query: &str) -> std::io::Result<()> {
@@ -743,23 +755,23 @@ impl<W: Write> Out<W> {
                     .collect();
                 writeln!(self.w, "{}", json!({"matches": matches}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "kind\tid\tname\tequation")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["kind", "id", "name", "equation"])?;
                 for &(_, x) in &hits {
-                    writeln!(self.w, "{}\t{}\t{}\t{}", x.kind(), x.id(m), x.name(m), equation(x))?;
+                    w.write_record([x.kind(), x.id(m), x.name(m), &equation(x)])?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 if hits.is_empty() {
                     return writeln!(self.w, "{}", s.dim(&format!("nothing in {} matches {query:?}", m.id)));
                 }
-                let mut t = Table::new(&[("", Align::Left), ("id", Align::Left), ("name", Align::Left), ("", Align::Left)]);
+                let mut t = table(s, &[("", Align::Left), ("id", Align::Left), ("name", Align::Left), ("", Align::Left)]);
                 for &(_, x) in &hits {
-                    t.row(vec![s.dim(x.kind()), x.id(m).to_string(), x.name(m).to_string(), s.dim(&equation(x))]);
+                    t.add_row(vec![s.dim(x.kind()), x.id(m).to_string(), x.name(m).to_string(), s.dim(&equation(x))]);
                 }
-                write!(self.w, "{}", t.render(s))
+                writeln!(self.w, "{}", t.trim_fmt())
             }
         }
     }
@@ -770,21 +782,21 @@ impl<W: Write> Out<W> {
                 let items: Vec<Value> = items.iter().map(|x| x.json(m)).collect();
                 writeln!(self.w, "{}", json!({"items": items}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "id\tfield\tvalue")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["id", "field", "value"])?;
                 for &x in items {
                     let id = x.id(m);
-                    writeln!(self.w, "{id}\tkind\t{}", x.kind())?;
-                    writeln!(self.w, "{id}\tname\t{}", x.name(m))?;
+                    w.write_record([id, "kind", x.kind()])?;
+                    w.write_record([id, "name", x.name(m)])?;
                     for (k, v) in x.fields(m) {
-                        writeln!(self.w, "{id}\t{k}\t{v}")?;
+                        w.write_record([id, k, &v])?;
                     }
                     for j in x.reactions(m) {
-                        writeln!(self.w, "{id}\treaction\t{}", m.reactions()[j].id)?;
+                        w.write_record([id, "reaction", &m.reactions()[j].id])?;
                     }
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 for (k, &x) in items.iter().enumerate() {
@@ -801,11 +813,11 @@ impl<W: Write> Out<W> {
                     write!(self.w, "{}", fields(s, &x.fields(m)))?;
                     let reactions = x.reactions(m);
                     if !reactions.is_empty() {
-                        let mut t = Table::new(&[("reaction", Align::Left), ("equation", Align::Left)]);
+                        let mut t = table(s, &[("reaction", Align::Left), ("equation", Align::Left)]);
                         for j in reactions {
-                            t.row(vec![m.reactions()[j].id.clone(), s.dim(&m.equation(j).unwrap_or_default())]);
+                            t.add_row(vec![m.reactions()[j].id.clone(), s.dim(&m.equation(j).unwrap_or_default())]);
                         }
-                        write!(self.w, "{}", t.render(s))?;
+                        writeln!(self.w, "{}", t.trim_fmt())?;
                     }
                 }
                 Ok(())
@@ -831,15 +843,15 @@ impl<W: Write> Out<W> {
                     .collect();
                 writeln!(self.w, "{}", json!({"model": m.id, "score": report.score(), "checks": findings}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "# score\t{}", report.score())?;
-                writeln!(self.w, "check\tverdict\tscore\tsummary\titems")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["# score", &report.score().to_string()])?;
+                w.write_record(["check", "verdict", "score", "summary", "items"])?;
                 for f in report.iter() {
                     let score = f.score.map_or(String::new(), |x| x.to_string());
-                    writeln!(self.w, "{}\t{}\t{score}\t{}\t{}", f.id, f.verdict(), f.summary, f.items.join("; "))?;
+                    w.write_record([f.id, &f.verdict().to_string(), &score, &f.summary, &f.items.join("; ")])?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 let score = format!("{:.0}%", 100.0 * report.score());
@@ -891,19 +903,19 @@ impl<W: Write> Out<W> {
                        "objective": objective_text(m), "medium": medium})
                 )
             }
-            Format::Tsv => {
-                writeln!(self.w, "id\t{}", m.id)?;
-                writeln!(self.w, "metabolites\t{}", m.num_metabolites())?;
-                writeln!(self.w, "reactions\t{}", m.num_reactions())?;
-                writeln!(self.w, "boundary_reactions\t{boundary}")?;
-                writeln!(self.w, "genes\t{}", m.num_genes())?;
-                writeln!(self.w, "constraints\t{}", m.constraints().len())?;
-                writeln!(self.w, "objective\t{}", objective_text(m))?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["id", &m.id])?;
+                w.write_record(["metabolites", &m.num_metabolites().to_string()])?;
+                w.write_record(["reactions", &m.num_reactions().to_string()])?;
+                w.write_record(["boundary_reactions", &boundary.to_string()])?;
+                w.write_record(["genes", &m.num_genes().to_string()])?;
+                w.write_record(["constraints", &m.constraints().len().to_string()])?;
+                w.write_record(["objective", &objective_text(m)])?;
                 for (id, v) in &medium {
-                    writeln!(self.w, "medium\t{id}\t{v}")?;
+                    w.write_record(["medium", id, &v.to_string()])?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 writeln!(
@@ -951,19 +963,20 @@ impl<W: Write> Out<W> {
                     .collect();
                 writeln!(self.w, "{}", json!({"points": points}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "time\tbiomass\tgrowth\t{}", run.exchanges.join("\t"))?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["time", "biomass", "growth"].into_iter().chain(run.exchanges.iter().map(String::as_str)))?;
                 for p in &run.points {
-                    let conc: Vec<String> = p.concentrations.iter().map(|c| c.to_string()).collect();
-                    writeln!(self.w, "{}\t{}\t{}\t{}", p.time, p.biomass, p.growth, conc.join("\t"))?;
+                    w.write_record(
+                        [p.time, p.biomass, p.growth].into_iter().chain(p.concentrations.iter().copied()).map(|v| v.to_string()),
+                    )?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 let mut header = vec![("time (h)", Align::Right), ("biomass", Align::Right), ("growth", Align::Right)];
                 header.extend(run.exchanges.iter().map(|e| (e.as_str(), Align::Right)));
-                let mut t = Table::new(&header);
+                let mut t = table(s, &header);
                 // about 20 rows, always with the last
                 let every = run.points.len().div_ceil(20).max(1);
                 for (i, p) in run.points.iter().enumerate() {
@@ -976,9 +989,9 @@ impl<W: Write> Out<W> {
                         if p.growth.is_nan() { s.dim("-") } else { num(p.growth) },
                     ];
                     row.extend(p.concentrations.iter().map(|&c| num(c)));
-                    t.row(row);
+                    t.add_row(row);
                 }
-                write!(self.w, "{}", t.render(s))
+                writeln!(self.w, "{}", t.trim_fmt())
             }
         }
     }
@@ -1002,17 +1015,17 @@ impl<W: Write> Out<W> {
                     json!({"objective": summary.objective, "uptake": side(&summary.uptake), "secretion": side(&summary.secretion)})
                 )
             }
-            Format::Tsv => {
-                writeln!(self.w, "# objective\t{}", summary.objective)?;
-                writeln!(self.w, "direction\tmetabolite\treaction\trate\tcarbon_share")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["# objective", &summary.objective.to_string()])?;
+                w.write_record(["direction", "metabolite", "reaction", "rate", "carbon_share"])?;
                 for (dir, side) in sides {
                     for e in side {
                         let share = e.carbon_share.map_or(String::new(), |x| x.to_string());
-                        writeln!(self.w, "{dir}\t{}\t{}\t{}\t{share}", e.metabolite, e.reaction, e.rate)?;
+                        w.write_record([dir, &e.metabolite, &e.reaction, &e.rate.to_string(), &share])?;
                     }
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 self.title(m, "")?;
@@ -1021,12 +1034,12 @@ impl<W: Write> Out<W> {
                 for (dir, side) in sides {
                     writeln!(self.w)?;
                     let mut t =
-                        Table::new(&[(dir, Align::Left), ("rate", Align::Right), ("C", Align::Right), ("reaction", Align::Left)]);
+                        table(s, &[(dir, Align::Left), ("rate", Align::Right), ("C", Align::Right), ("reaction", Align::Left)]);
                     for e in side {
                         let share = e.carbon_share.filter(|x| *x > 0.0).map_or(String::new(), |x| format!("{:.1}%", 100.0 * x));
-                        t.row(vec![e.metabolite.clone(), num(e.rate), share, s.dim(&e.reaction)]);
+                        t.add_row(vec![e.metabolite.clone(), num(e.rate), share, s.dim(&e.reaction)]);
                     }
-                    write!(self.w, "{}", t.render(s))?;
+                    writeln!(self.w, "{}", t.trim_fmt())?;
                 }
                 Ok(())
             }
@@ -1047,28 +1060,28 @@ impl<W: Write> Out<W> {
                 }
                 writeln!(self.w, "{out}")
             }
-            Format::Tsv => {
-                writeln!(self.w, "# objective\t{}", sol.objective)?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["# objective", &sol.objective.to_string()])?;
                 for (k, v) in report.fields.iter().filter(|(_, v)| !v.is_array()) {
-                    writeln!(self.w, "# {k}\t{}", v.as_str().map_or_else(|| v.to_string(), String::from))?;
+                    w.write_record([format!("# {k}"), v.as_str().map_or_else(|| v.to_string(), String::from)])?;
                 }
                 if let Some(c) = &report.coverage {
-                    writeln!(self.w, "# genes_with_data\t{}", c.matched)?;
-                    writeln!(self.w, "# genes_missing\t{}", c.missing.len())?;
-                    writeln!(self.w, "# unknown_genes\t{}", c.unknown.len())?;
+                    w.write_record(["# genes_with_data", &c.matched.to_string()])?;
+                    w.write_record(["# genes_missing", &c.missing.len().to_string()])?;
+                    w.write_record(["# unknown_genes", &c.unknown.len().to_string()])?;
                 }
                 match report.column {
-                    Some(c) => writeln!(self.w, "reaction\tflux\t{c}")?,
-                    None => writeln!(self.w, "reaction\tflux")?,
+                    Some(c) => w.write_record(["reaction", "flux", c])?,
+                    None => w.write_record(["reaction", "flux"])?,
                 }
                 for (j, (id, v)) in sol.iter().enumerate() {
                     match report.column {
-                        Some(_) => writeln!(self.w, "{id}\t{v}\t{}", label(j).map_or("", |l| l.1))?,
-                        None => writeln!(self.w, "{id}\t{v}")?,
+                        Some(_) => w.write_record([id, &v.to_string(), label(j).map_or("", |l| l.1)])?,
+                        None => w.write_record([id, &v.to_string()])?,
                     }
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 self.title(m, "")?;
@@ -1103,7 +1116,7 @@ impl<W: Write> Out<W> {
                     // largest fluxes first
                     rows.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
                 }
-                let mut t = Table::new(&[("reaction", Align::Left), ("flux", Align::Right), ("", Align::Left)]);
+                let mut t = table(s, &[("reaction", Align::Left), ("flux", Align::Right), ("", Align::Left)]);
                 for &(j, id, v) in &rows {
                     let note = match label(j) {
                         Some(&(_, l, true)) => s.yellow(l),
@@ -1111,9 +1124,9 @@ impl<W: Write> Out<W> {
                         None if m.reactions()[j].is_boundary() && v < 0.0 => s.cyan("uptake"),
                         None => String::new(),
                     };
-                    t.row(vec![id.to_string(), if v.abs() < 5e-5 { s.dim(&num(v)) } else { num(v) }, note]);
+                    t.add_row(vec![id.to_string(), if v.abs() < 5e-5 { s.dim(&num(v)) } else { num(v) }, note]);
                 }
-                write!(self.w, "{}", t.render(s))?;
+                writeln!(self.w, "{}", t.trim_fmt())?;
                 if !all {
                     let note = format!("{} of {} reactions carry flux · --all lists every one", rows.len(), m.num_reactions());
                     writeln!(self.w, "\n  {}", s.dim(&note))?;
@@ -1129,14 +1142,14 @@ impl<W: Write> Out<W> {
                 let ranges: Map<String, Value> = r.iter().map(|(id, lo, hi)| (id.to_string(), json!([lo, hi]))).collect();
                 writeln!(self.w, "{}", json!({"objective": r.optimum, "fraction": fraction, "ranges": ranges}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "# objective\t{}", r.optimum)?;
-                writeln!(self.w, "reaction\tminimum\tmaximum")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["# objective", &r.optimum.to_string()])?;
+                w.write_record(["reaction", "minimum", "maximum"])?;
                 for (id, lo, hi) in r.iter() {
-                    writeln!(self.w, "{id}\t{lo}\t{hi}")?;
+                    w.write_record([id, &lo.to_string(), &hi.to_string()])?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 let at = if fraction == 1.0 {
@@ -1148,12 +1161,10 @@ impl<W: Write> Out<W> {
                 writeln!(self.w)?;
                 writeln!(self.w, "  {}  {}  {}", s.dim("objective"), s.bold(&num(r.optimum)), s.dim(&format!("ranges {at}")))?;
                 writeln!(self.w)?;
-                let mut t = Table::new(&[
-                    ("reaction", Align::Left),
-                    ("minimum", Align::Right),
-                    ("maximum", Align::Right),
-                    ("", Align::Left),
-                ]);
+                let mut t = table(
+                    s,
+                    &[("reaction", Align::Left), ("minimum", Align::Right), ("maximum", Align::Right), ("", Align::Left)],
+                );
                 for (id, lo, hi) in r.iter() {
                     let note = if (hi - lo).abs() < 1e-6 * hi.abs().max(1.0) {
                         s.dim("fixed")
@@ -1162,9 +1173,9 @@ impl<W: Write> Out<W> {
                     } else {
                         String::new()
                     };
-                    t.row(vec![id.to_string(), num(lo), num(hi), note]);
+                    t.add_row(vec![id.to_string(), num(lo), num(hi), note]);
                 }
-                write!(self.w, "{}", t.render(s))
+                writeln!(self.w, "{}", t.trim_fmt())
             }
         }
     }
@@ -1176,14 +1187,13 @@ impl<W: Write> Out<W> {
                 let rows: Vec<&[f64]> = s.iter().collect();
                 writeln!(self.w, "{}", json!({"reactions": ids.iter().collect::<Vec<_>>(), "samples": rows}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "{}", ids.iter().collect::<Vec<_>>().join("\t"))?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(ids.iter())?;
                 for v in s {
-                    let row: Vec<String> = v.iter().map(|x| x.to_string()).collect();
-                    writeln!(self.w, "{}", row.join("\t"))?;
+                    w.write_record(v.iter().map(|x| x.to_string()))?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let st = self.style;
                 self.title(m, "")?;
@@ -1199,19 +1209,22 @@ impl<W: Write> Out<W> {
                 ];
                 write!(self.w, "{}", fields(st, &rows))?;
                 writeln!(self.w)?;
-                let mut t = Table::new(&[
-                    ("reaction", Align::Left),
-                    ("mean", Align::Right),
-                    ("sd", Align::Right),
-                    ("5%", Align::Right),
-                    ("50%", Align::Right),
-                    ("95%", Align::Right),
-                ]);
+                let mut t = table(
+                    st,
+                    &[
+                        ("reaction", Align::Left),
+                        ("mean", Align::Right),
+                        ("sd", Align::Right),
+                        ("5%", Align::Right),
+                        ("50%", Align::Right),
+                        ("95%", Align::Right),
+                    ],
+                );
                 let stat = |r: fluxome::Result<f64>| num(r.expect("a sampled reaction"));
                 for id in ids.iter() {
                     let sd = s.std_dev(id).expect("a sampled reaction");
                     let sd = if sd.abs() < 5e-5 { st.dim(&num(sd)) } else { num(sd) };
-                    t.row(vec![
+                    t.add_row(vec![
                         id.to_string(),
                         stat(s.mean(id)),
                         sd,
@@ -1220,7 +1233,7 @@ impl<W: Write> Out<W> {
                         stat(s.quantile(id, 0.95)),
                     ]);
                 }
-                write!(self.w, "{}", t.render(st))
+                writeln!(self.w, "{}", t.trim_fmt())
             }
         }
     }
@@ -1240,18 +1253,17 @@ impl<W: Write> Out<W> {
                 let out = json!({"target": e.target_id(), "x": xs, "carbon_sources": e.carbon_source_ids(), "points": points});
                 writeln!(self.w, "{out}")
             }
-            Format::Tsv => {
+            Format::Tsv => self.tsv(|w| {
                 let cell = |v: Option<f64>| v.map_or_else(|| "NA".into(), |v| v.to_string());
-                writeln!(self.w, "# target\t{}", e.target_id())?;
-                writeln!(self.w, "# carbon_sources\t{}", e.carbon_source_ids().join(","))?;
-                writeln!(self.w, "{}\tminimum\tmaximum\tcarbon_yield_minimum\tcarbon_yield_maximum", xs.join("\t"))?;
+                w.write_record(["# target", e.target_id()])?;
+                w.write_record(["# carbon_sources", &e.carbon_source_ids().join(",")])?;
+                w.write_record(xs.iter().copied().chain(["minimum", "maximum", "carbon_yield_minimum", "carbon_yield_maximum"]))?;
                 for p in e {
-                    let x: Vec<String> = p.x.iter().map(|v| v.to_string()).collect();
                     let cells = [p.min, p.max, p.carbon_yield_min, p.carbon_yield_max].map(cell);
-                    writeln!(self.w, "{}\t{}", x.join("\t"), cells.join("\t"))?;
+                    w.write_record(p.x.iter().map(|v| v.to_string()).chain(cells))?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 self.title(m, "")?;
@@ -1269,7 +1281,7 @@ impl<W: Write> Out<W> {
                 if yields {
                     header.push(("carbon yield", Align::Right));
                 }
-                let mut t = Table::new(&header);
+                let mut t = table(s, &header);
                 let cell = |v: Option<f64>| v.map_or_else(|| s.dim("infeasible"), num);
                 for p in e {
                     let mut row: Vec<String> = p.x.iter().map(|&v| num(v)).collect();
@@ -1281,9 +1293,9 @@ impl<W: Write> Out<W> {
                             _ => String::new(),
                         });
                     }
-                    t.row(row);
+                    t.add_row(row);
                 }
-                write!(self.w, "{}", t.render(s))?;
+                writeln!(self.w, "{}", t.trim_fmt())?;
                 if let [x] = xs[..] {
                     let band: Vec<(f64, Option<(f64, f64)>)> =
                         e.iter().map(|p| (p.x[0], p.min.zip(p.max).filter(|(a, b)| a.is_finite() && b.is_finite()))).collect();
@@ -1305,14 +1317,20 @@ impl<W: Write> Out<W> {
                     p.iter().map(|q| json!({"x": q.x, "objective": opt(q.objective), "slopes": q.slopes.map(finite)})).collect();
                 writeln!(self.w, "{}", json!({"x": [xa, xb], "points": points}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "{xa}\t{xb}\tobjective\tslope_{xa}\tslope_{xb}")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record([xa, xb, "objective", &format!("slope_{xa}"), &format!("slope_{xb}")])?;
                 for q in p {
                     let z = q.objective.map_or_else(|| "NA".into(), |v| v.to_string());
-                    writeln!(self.w, "{}\t{}\t{z}\t{}\t{}", q.x[0], q.x[1], q.slopes[0], q.slopes[1])?;
+                    w.write_record([
+                        q.x[0].to_string(),
+                        q.x[1].to_string(),
+                        z,
+                        q.slopes[0].to_string(),
+                        q.slopes[1].to_string(),
+                    ])?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 self.title(m, "")?;
@@ -1343,16 +1361,14 @@ impl<W: Write> Out<W> {
                     .collect();
                 writeln!(self.w, "{}", json!({"growth": growth, "media": list}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "# growth\t{growth}")?;
-                let names: Vec<String> = (1..=media.len()).map(|k| format!("medium_{k}")).collect();
-                writeln!(self.w, "reaction\t{}", names.join("\t"))?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["# growth", &growth.to_string()])?;
+                w.write_record(std::iter::once("reaction".to_string()).chain((1..=media.len()).map(|k| format!("medium_{k}"))))?;
                 for &j in &ids {
-                    let cells: Vec<String> = media.iter().map(|x| x[j].to_string()).collect();
-                    writeln!(self.w, "{}\t{}", m.reactions()[j].id, cells.join("\t"))?;
+                    w.write_record(std::iter::once(m.reactions()[j].id.clone()).chain(media.iter().map(|x| x[j].to_string())))?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 self.title(m, "")?;
@@ -1373,7 +1389,7 @@ impl<W: Write> Out<W> {
                 let mut header = vec![("reaction", Align::Left)];
                 header.extend(names.iter().map(|n| (n.as_str(), Align::Right)));
                 header.push(("", Align::Left));
-                let mut t = Table::new(&header);
+                let mut t = table(s, &header);
                 for &j in &ids {
                     let r = &m.reactions()[j];
                     let mut row = vec![r.id.clone()];
@@ -1382,9 +1398,9 @@ impl<W: Write> Out<W> {
                     row.extend(media.iter().map(|x| if x.contains(j) { amount(x[j]) } else { String::new() }));
                     let met = &m.metabolites()[r.metabolites[0].0];
                     row.push(s.dim(if met.name.is_empty() { &met.id } else { &met.name }));
-                    t.row(row);
+                    t.add_row(row);
                 }
-                write!(self.w, "{}", t.render(s))
+                writeln!(self.w, "{}", t.trim_fmt())
             }
         }
     }
@@ -1407,16 +1423,16 @@ impl<W: Write> Out<W> {
                     .collect();
                 writeln!(self.w, "{}", json!({"wild_type": d.wild_type, "deletions": rows}))
             }
-            Format::Tsv => {
-                writeln!(self.w, "# wild_type\t{}", d.wild_type)?;
-                writeln!(self.w, "{kind}\tobjective\trelative")?;
+            Format::Tsv => self.tsv(|w| {
+                w.write_record(["# wild_type", &d.wild_type.to_string()])?;
+                w.write_record([kind, "objective", "relative"])?;
                 for x in shown {
                     let z = x.objective.map_or_else(|| "infeasible".into(), |z| z.to_string());
                     let r = x.relative.map_or_else(String::new, |r| r.to_string());
-                    writeln!(self.w, "{x}\t{z}\t{r}")?;
+                    w.write_record([x.to_string(), z, r])?;
                 }
                 Ok(())
-            }
+            }),
             Format::Pretty => {
                 let s = self.style;
                 self.title(m, "")?;
@@ -1424,13 +1440,16 @@ impl<W: Write> Out<W> {
                 write!(self.w, "{}", fields(s, &[("wild type", s.bold(&num(d.wild_type)))]))?;
                 writeln!(self.w)?;
                 let header = if genes { "knocks out" } else { "" };
-                let mut t = Table::new(&[
-                    (kind, Align::Left),
-                    ("objective", Align::Right),
-                    ("of wild type", Align::Right),
-                    ("", Align::Left),
-                    (header, Align::Left),
-                ]);
+                let mut t = table(
+                    s,
+                    &[
+                        (kind, Align::Left),
+                        ("objective", Align::Right),
+                        ("of wild type", Align::Right),
+                        ("", Align::Left),
+                        (header, Align::Left),
+                    ],
+                );
                 for x in &shown {
                     let (z, rel) = match (x.objective, x.relative) {
                         (Some(z), Some(r)) => (num(z), format!("{:.1}%", 100.0 * r)),
@@ -1448,9 +1467,9 @@ impl<W: Write> Out<W> {
                     } else {
                         String::new()
                     };
-                    t.row(vec![x.to_string(), z, rel, status, affected]);
+                    t.add_row(vec![x.to_string(), z, rel, status, affected]);
                 }
-                write!(self.w, "{}", t.render(s))?;
+                writeln!(self.w, "{}", t.trim_fmt())?;
                 let lethal = d.iter().filter(|x| x.is_lethal(threshold)).count();
                 let note = format!("{lethal} of {} deletions lethal (below {}% of the wild type)", d.len(), 100.0 * threshold);
                 writeln!(self.w, "\n  {}", s.dim(&note))
@@ -1558,14 +1577,16 @@ fn run<'a>(
             let solutions = fill.run()?;
             match out.format {
                 Format::Json => writeln!(out.w, "{}", json!({"solutions": solutions}))?,
-                Format::Tsv => {
-                    writeln!(out.w, "solution\treaction\tequation")?;
+                Format::Tsv => out.tsv(|w| {
+                    w.write_record(["solution", "reaction", "equation"])?;
                     for (k, s) in solutions.iter().enumerate() {
                         for id in s {
-                            writeln!(out.w, "{}\t{id}\t{}", k + 1, db.equation(id.as_str()).unwrap_or_default())?;
+                            w.write_record([&(k + 1).to_string(), id, &db.equation(id.as_str()).unwrap_or_default()])?;
                         }
                     }
-                }
+
+                    Ok(())
+                })?,
                 Format::Pretty if solutions.iter().all(|s| s.is_empty()) => {
                     writeln!(out.w, "nothing to add: the model already reaches the objective")?;
                 }
@@ -1716,14 +1737,16 @@ fn run<'a>(
                     "{}",
                     json!({"knockouts": d.knockouts, "growth": d.growth, "production": d.production, "guaranteed": d.guaranteed})
                 )?,
-                Format::Tsv => {
-                    writeln!(out.w, "# growth\t{}", d.growth)?;
-                    writeln!(out.w, "# production\t{}", d.production)?;
-                    writeln!(out.w, "# guaranteed\t{}", d.guaranteed)?;
+                Format::Tsv => out.tsv(|w| {
+                    w.write_record(["# growth", &d.growth.to_string()])?;
+                    w.write_record(["# production", &d.production.to_string()])?;
+                    w.write_record(["# guaranteed", &d.guaranteed.to_string()])?;
                     for id in &d.knockouts {
-                        writeln!(out.w, "{id}")?;
+                        w.write_record([id])?;
                     }
-                }
+
+                    Ok(())
+                })?,
                 Format::Pretty => {
                     let s = out.style;
                     let kos = if d.knockouts.is_empty() { s.dim("none helps") } else { s.bold(&d.knockouts.join(", ")) };
@@ -1766,22 +1789,24 @@ fn run<'a>(
                     let ab: Map<String, Value> = r.abundances.iter().map(|(n, x)| (n.clone(), json!(x))).collect();
                     writeln!(out.w, "{}", json!({"growth": r.growth, "abundances": ab}))?
                 }
-                Format::Tsv => {
-                    writeln!(out.w, "# growth\t{}", r.growth)?;
-                    writeln!(out.w, "member\tabundance")?;
+                Format::Tsv => out.tsv(|w| {
+                    w.write_record(["# growth", &r.growth.to_string()])?;
+                    w.write_record(["member", "abundance"])?;
                     for (n, x) in &r.abundances {
-                        writeln!(out.w, "{n}\t{x}")?;
+                        w.write_record([n, &x.to_string()])?;
                     }
-                }
+
+                    Ok(())
+                })?,
                 Format::Pretty => {
                     let s = out.style;
                     write!(out.w, "{}", fields(s, &[("community growth", s.bold(&num(r.growth)))]))?;
                     writeln!(out.w)?;
-                    let mut t = Table::new(&[("member", Align::Left), ("abundance", Align::Right)]);
+                    let mut t = table(s, &[("member", Align::Left), ("abundance", Align::Right)]);
                     for (n, x) in &r.abundances {
-                        t.row(vec![n.clone(), format!("{:.2}%", 100.0 * x)]);
+                        t.add_row(vec![n.clone(), format!("{:.2}%", 100.0 * x)]);
                     }
-                    write!(out.w, "{}", t.render(s))?;
+                    writeln!(out.w, "{}", t.trim_fmt())?;
                 }
             }
         }
@@ -1839,11 +1864,13 @@ fn subnetwork(
     }
     match out.format {
         Format::Json => writeln!(out.w, "{}", json!({ what: kept, "reactions": m.num_reactions() }))?,
-        Format::Tsv => {
+        Format::Tsv => out.tsv(|w| {
             for id in kept {
-                writeln!(out.w, "{id}")?;
+                w.write_record([id])?;
             }
-        }
+
+            Ok(())
+        })?,
         Format::Pretty => {
             let s = out.style;
             writeln!(out.w, "{} of {} reactions {what}", s.bold(&kept.len().to_string()), m.num_reactions())?;
@@ -1949,14 +1976,11 @@ fn main() -> ExitCode {
         Format::Pretty
     };
     let err_style = Style { color: color(std::io::stderr().is_terminal()) };
-    let progress = std::io::stderr().is_terminal().then(|| progress::Progress::start(err_style));
-    let w = progress::Quiet { w: BufWriter::new(stdout.lock()), progress: progress.clone() };
+    let w = progress::Quiet::new(BufWriter::new(stdout.lock()), err_style);
     let mut out = Out { w, format, style: Style { color: color(tty) } };
     let mut model = None;
     let result = run(&cli, &mut out, err_style, &mut model);
-    if let Some(p) = &progress {
-        p.stop();
-    }
+    out.w.stop();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         // e.g. piped into `head`

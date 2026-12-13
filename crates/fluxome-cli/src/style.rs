@@ -173,72 +173,17 @@ pub fn heat_map(
     out
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Align {
-    Left,
-    Right,
-}
+pub use comfy_table::CellAlignment as Align;
 
-/// Columns of cells, each cell already styled; widths are measured on the
-/// text without escape codes.
-pub struct Table {
-    header: Vec<(String, Align)>,
-    rows: Vec<Vec<String>>,
-}
-
-fn visible_width(s: &str) -> usize {
-    let mut width = 0;
-    let mut escape = false;
-    for c in s.chars() {
-        match (escape, c) {
-            (false, '\x1b') => escape = true,
-            (true, 'm') => escape = false,
-            (true, _) => {}
-            (false, _) => width += 1,
-        }
+/// Two spaces before the first cell and three between columns.
+pub fn table(style: Style, header: &[(&str, Align)]) -> comfy_table::Table {
+    let mut table = comfy_table::Table::new();
+    table.load_style(comfy_table::presets::NOTHING);
+    table.set_header(header.iter().map(|(label, _)| style.dim(label)).collect::<Vec<_>>());
+    for (column, &(_, align)) in table.column_iter_mut().zip(header) {
+        column.set_padding((2, 1)).set_cell_alignment(align);
     }
-    width
-}
-
-impl Table {
-    pub fn new(header: &[(&str, Align)]) -> Table {
-        Table { header: header.iter().map(|(h, a)| (h.to_string(), *a)).collect(), rows: Vec::new() }
-    }
-
-    pub fn row(&mut self, cells: Vec<String>) {
-        self.rows.push(cells);
-    }
-
-    pub fn render(&self, style: Style) -> String {
-        let n = self.header.len();
-        let mut widths: Vec<usize> = self.header.iter().map(|(h, _)| h.chars().count()).collect();
-        for row in &self.rows {
-            for (w, cell) in widths.iter_mut().zip(row) {
-                *w = (*w).max(visible_width(cell));
-            }
-        }
-        let line = |cells: Vec<String>| {
-            let mut out = String::from("  ");
-            for (k, cell) in cells.iter().enumerate() {
-                let pad = " ".repeat(widths[k].saturating_sub(visible_width(cell)));
-                let last = k + 1 == n;
-                match self.header[k].1 {
-                    Align::Left if last => out.push_str(cell),
-                    Align::Left => out.push_str(&format!("{cell}{pad}")),
-                    Align::Right => out.push_str(&format!("{pad}{cell}")),
-                }
-                if !last {
-                    out.push_str("   ");
-                }
-            }
-            out.trim_end().to_string() + "\n"
-        };
-        let mut out = line(self.header.iter().map(|(h, _)| style.dim(h)).collect());
-        for row in &self.rows {
-            out.push_str(&line(row.clone()));
-        }
-        out
-    }
+    table
 }
 
 #[cfg(test)]
@@ -254,11 +199,10 @@ mod tests {
         assert_eq!(short(10.0), "10");
         assert_eq!(short(8.39), "8.39");
         assert_eq!(fields(Style { color: false }, &[("a", "1".into()), ("long", "2".into())]), "  a     1\n  long  2\n");
-        let mut t = Table::new(&[("reaction", Align::Left), ("flux", Align::Right)]);
-        t.row(vec!["PGK".into(), num(-16.02)]);
-        t.row(vec!["EX_glc__D_e".into(), num(-10.0)]);
-        let style = Style { color: true };
-        assert_eq!(visible_width(&style.red("abc")), 3);
+        let mut t = table(Style { color: false }, &[("reaction", Align::Left), ("flux", Align::Right)]);
+        t.add_row(vec!["PGK".into(), num(-16.02)]);
+        t.add_row(vec!["EX_glc__D_e".into(), num(-10.0)]);
+
         // a full bar, a half-height one, and an infeasible point
         let plot = band_plot(Style { color: false }, &[(0.0, Some((0.0, 2.0))), (1.0, Some((0.0, 1.0))), (2.0, None)], "y", "x");
         let lines: Vec<&str> = plot.lines().collect();
@@ -266,9 +210,18 @@ mod tests {
         assert_eq!(lines[6], "         │ ████");
         assert_eq!(lines[10], "       0 ┤ ████");
         assert_eq!(lines[12], "          0 2.0000");
+        assert_eq!(t.trim_fmt(), "  reaction          flux\n  PGK           -16.0200\n  EX_glc__D_e   -10.0000");
+    }
+
+    #[test]
+    fn colored_unicode_columns() {
+        let s = Style { color: true };
+        let mut t = table(s, &[("id", Align::Left), ("n", Align::Right)]);
+        t.add_row([s.red("界"), "7".into()]);
+        t.add_row([s.green("e\u{301}"), "10".into()]);
         assert_eq!(
-            t.render(Style { color: false }),
-            "  reaction          flux\n  PGK           -16.0200\n  EX_glc__D_e   -10.0000\n"
+            t.trim_fmt(),
+            format!("  {}    {}\n  {}    7\n  {}    10", s.dim("id"), s.dim("n"), s.red("界"), s.green("e\u{301}"))
         );
     }
 }
