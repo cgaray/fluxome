@@ -107,7 +107,9 @@ impl Model {
         if self.reaction_index(id).is_some() {
             return Err(Error::Model(format!("duplicate reaction {id:?}")));
         }
-        let mut metabolites = Vec::with_capacity(eq.terms.len());
+        // Combine aliases before inserting anything. Two finite coefficients
+        // can still overflow when they refer to the same new item.
+        let mut terms = indexmap::IndexMap::with_capacity(eq.terms.len());
         for Term { written, bigg, coefficient: coef } in eq.terms {
             // the id as written first: `x[c]` is an id in COBRA Toolbox and
             // RAVEN models, and rewriting it would add a disconnected `x_c`
@@ -115,6 +117,12 @@ impl Model {
                 Some((id, c)) if self.metabolite_index(&written).is_none() => (id, Some(c)),
                 _ => (written, None),
             };
+            let (_, total) = terms.entry(met).or_insert((compartment, 0.0));
+            *total += coef;
+            check_finite("reaction", id, "combined coefficient", *total)?;
+        }
+        let mut metabolites = Vec::with_capacity(terms.len());
+        for (met, (compartment, coef)) in terms {
             let i = match self.metabolite_index(&met) {
                 Some(i) => i,
                 None => {

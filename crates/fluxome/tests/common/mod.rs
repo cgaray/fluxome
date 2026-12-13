@@ -4,6 +4,8 @@ use fluxome::Model;
 pub fn assert_same(a: &Model, b: &Model, ext: &str) {
     let format = ext.trim_end_matches(".gz");
     assert_eq!((&a.id, &a.name, a.maximize), (&b.id, &b.name, b.maximize), "{ext}");
+    assert_eq!(a.annotation, b.annotation, "{ext}");
+    assert_eq!(a.notes, b.notes, "{ext}");
     assert_eq!(a.compartments(), b.compartments(), "{ext}");
     assert_eq!(a.metabolites(), b.metabolites(), "{ext}");
     assert_eq!(a.genes(), b.genes(), "{ext}");

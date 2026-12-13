@@ -12,6 +12,8 @@ fluxome::write(&model, "model.mat")?;                            // COBRA Toolbo
 
 Compressed inputs have a 512 MiB expansion limit per gzip file (all members combined) and a separate 512 MiB limit across compressed MAT variables. Fluxome checks zlib checksums and rejects incomplete streams. MAT arrays can nest up to 64 levels below the top array. XML can have up to 256 open elements.
 
+The model has its own `annotation` and `notes` fields in Rust and Python. JSON and SBML carry these separately from the fields on individual entries. In Python, assign the edited dictionary back to the model. MAT omits both model fields and counts them in its export warning.
+
 ### Before converting
 
 The CLI prints export warnings to stderr. Python's `model.write(path)` issues a `UserWarning` before writing. In Rust, call `fluxome::io::write_warnings(&model, path)?` to inspect the risks before deciding whether to write. These checks cover known cases. A quiet export does not guarantee that another tool will interpret every field the same way.
@@ -34,7 +36,7 @@ This is the format of cobrapy's `save_json_model` and of the [BiGG](http://bigg.
 - **Duplicate keys** in compartments, coefficient maps, annotations and notes cause a read error. Each key must occur only once in its map.
 - **Metabolites:** a metabolite that reactions use but the file doesn't list is added, in order of first use.
 - **Annotations:** values may be a string or a list of strings.
-- **Notes** of reactions, metabolites and genes (BiGG's `original_bigg_ids`) are kept as text or lists of text; other JSON values are kept as their JSON text.
+- **Notes** of the model, reactions, metabolites and genes (BiGG's `original_bigg_ids`) are kept as text or lists of text; other JSON values are kept as their JSON text.
 - **Order:** the order of metabolites within each reaction is kept, so a model survives a round trip unchanged.
 - **Extension:** fluxome adds a top-level `constraints` list ([Extra constraints](constraints.md#in-files)) when the model has constraints. It is omitted otherwise.
 
@@ -54,6 +56,8 @@ SBML encodes constraint-based models in two main ways. fluxome reads both, and w
 
 Where a file has both, the fbc and groups data win.
 
+Flatten hierarchical SBML files before importing them. Fluxome rejects submodels and model definitions because combining their separate ID spaces can change the meaning of a file.
+
 **How a file becomes a model:**
 
 - **Boundary species** (`boundaryCondition="true"`) are dropped from reactions. They aren't balanced, so an exchange reaction written `glc_e → glc_b` becomes `glc_e →`.
@@ -61,11 +65,13 @@ Where a file has both, the fbc and groups data win.
 - **Missing bounds** become \\([-1000, 1000]\\) for a reversible reaction and \\([0, 1000]\\) otherwise. `reversible` defaults to true, as in SBML.
 - **Bound values** `INF` and `-INF` become infinities. A bound parameter that doesn't exist gives a warning and the default.
 - **Annotations:** `rdf:resource` URIs in the identifiers.org and `urn:miriam` forms become `annotation` entries, and `sboTerm` attributes are stored under `"sbo"`.
-- **Notes:** paragraphs `key: value` in the notes of species, reactions and gene products become notes, except the COBRA keys in the table above, which fill those fields. A value written as a list, `["a", "b"]` or cobrapy's `['a', 'b']`, becomes a list.
+- **Notes:** paragraphs `key: value` in the notes of the model, species, reactions and gene products become notes, except the COBRA keys in the table above, which fill those fields. A value written as a list, `["a", "b"]` or cobrapy's `['a', 'b']`, becomes a list.
 
 - **Subsystems:** a reaction in several partonomy groups gets the first one's name. Groups of other kinds are ignored.
 
-Units, rules, events, initial assignments and kinetic laws (apart from the COBRA parameters) are ignored. The reader warns once when it sees MathML equations outside notes or annotations, and once for model-level notes or annotations. Keep the source file if you need these fields.
+Units, rules, events, initial assignments and kinetic laws (apart from the COBRA parameters) are ignored. The reader warns about MathML equations outside notes or annotations.
+
+For model-level references, Fluxome reads the standard RDF description of the model. Repeated references to the same identifier are kept once. Private application data, formatting, authorship history and the relationships between references (RDF qualifiers) do not fit the flat annotation map. The reader warns when it encounters such metadata. Keep the original file if you need it.
 
 ### Writing
 
@@ -92,7 +98,7 @@ SBML ids can't contain characters such as `-` or `(`, so tools escape them, and 
 - the prefixes `R_` (reactions), `M_` (species) and `G_` (gene products) are stripped;
 - `__NN__` escapes, where NN is a decimal character code, are decoded: `EX_glc__40__e__41__` becomes `EX_glc(e)`. BiGG's `glc__D` has no digits between the underscores, so it stays as it is. Compartment and constraint ids are decoded too.
 
-If cleaning would give two entities the same id, both keep their original ids, with a warning. The *M. tuberculosis* model of Colijn et al. (2009), for example, has both `M_ADP` and `ADP`. Turn the cleanup off with `SbmlOptions`:
+If cleaning would give two entities the same id, both keep their original ids, with a warning. This also protects chains such as `x`, `R_x`, `R_R_x`. On export, a model, compartment or constraint id that conflicts with a generated id is escaped. If no distinct spelling is available, export fails before replacing the destination. The *M. tuberculosis* model of Colijn et al. (2009), for example, has both `M_ADP` and `ADP`. Turn the cleanup off with `SbmlOptions`:
 
 ```rust,noplayground
 use fluxome::io::sbml::{SbmlOptions, parse_with};

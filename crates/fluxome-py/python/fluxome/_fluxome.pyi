@@ -128,6 +128,8 @@ class Gene:
 
 @final
 class Model:
+    annotation: dict[str, Union[str, list[str]]]
+    notes: dict[str, Union[str, list[str]]]
     id: str
     name: str
     objective_direction: Literal["max", "min"]
@@ -188,6 +190,7 @@ class Model:
         *,
         solver: Optional[_Solver] = None,
     ) -> Samples: ...
+    def validate(self) -> None: ...
     def check(self, flux: bool = True, *, solver: Optional[_Solver] = None) -> QualityReport: ...
     def remove_loops(self, solution: Solution, *, solver: Optional[_Solver] = None) -> Solution: ...
     def summary(self, solution: Optional[Solution] = None) -> Summary: ...

@@ -187,10 +187,8 @@ impl FluxProblem {
     ///
     /// # Panics
     ///
-    /// If the model holds a number the LP can't, which only setting its
-    /// public fields directly can cause: a NaN, a lower bound above its
-    /// upper bound or at +inf, or an infinite coefficient. The analyses
-    /// ([`Model::fba`] and the rest) return these as an error instead.
+    /// If [`Model::validate`] fails. Use [`FluxProblem::with_solver`] to
+    /// receive validation errors as a result.
     pub fn new(model: &Model) -> FluxProblem {
         let lp = solver::default_solver().backend().expect("the default solver is available");
         FluxProblem::with_backend(model, lp)
@@ -199,8 +197,8 @@ impl FluxProblem {
     /// Like [`FluxProblem::new`], with the given solver; an error if this
     /// build of fluxome doesn't include it.
     pub fn with_solver(model: &Model, solver: Solver) -> Result<FluxProblem, Error> {
-        check_lp(model)?;
-        Ok(FluxProblem::with_backend(model, solver.backend()?))
+        model.validate()?;
+        Ok(FluxProblem::build(model, solver.backend()?))
     }
 
     /// Builds the LP of `model` in `lp`, an empty LP of any
@@ -208,13 +206,14 @@ impl FluxProblem {
     ///
     /// # Panics
     ///
-    /// If `lp` isn't empty, or the model holds a number the LP can't (see
-    /// [`FluxProblem::new`]).
-    pub fn with_backend(model: &Model, mut lp: Box<dyn LpSolver>) -> FluxProblem {
+    /// If `lp` isn't empty or [`Model::validate`] fails.
+    pub fn with_backend(model: &Model, lp: Box<dyn LpSolver>) -> FluxProblem {
+        model.validate().unwrap_or_else(|e| panic!("{e}"));
+        Self::build(model, lp)
+    }
+
+    fn build(model: &Model, mut lp: Box<dyn LpSolver>) -> FluxProblem {
         assert!(lp.num_columns() == 0 && lp.num_rows() == 0, "FluxProblem::with_backend needs an empty LP");
-        if let Err(e) = check_lp(model) {
-            panic!("{e}");
-        }
         for r in &model.reactions {
             lp.add_column(r.lower_bound, r.upper_bound, 0.0);
         }
@@ -395,33 +394,4 @@ impl FluxProblem {
     pub fn optimize(&mut self) -> Result<f64, Error> {
         self.solve().map(|s| s.objective)
     }
-}
-
-/// That every number `model`'s LP is built from is one the LP can hold:
-/// bounds that are numbers with lower ≤ upper, lower never +inf and upper
-/// never -inf, finite coefficients, and indices in range. The readers and
-/// `add_*` methods already check this, but a model's fields are public and
-/// can be set to anything; this turns the solver's panic into an error.
-pub(crate) fn check_lp(model: &Model) -> Result<(), Error> {
-    let (n, m) = (model.reactions.len(), model.metabolites.len());
-    for r in &model.reactions {
-        check_bounds("reaction", &r.id, r.lower_bound, r.upper_bound)?;
-        check_finite("reaction", &r.id, "objective coefficient", r.objective_coefficient)?;
-        for &(i, c) in &r.metabolites {
-            check_finite("reaction", &r.id, "stoichiometric coefficient", c)?;
-            if i >= m {
-                return Err(Error::Model(format!("reaction {:?} refers to metabolite index {i}, model has {m}", r.id)));
-            }
-        }
-    }
-    for c in &model.constraints {
-        check_bounds("constraint", &c.id, c.lower_bound, c.upper_bound)?;
-        for &(j, a) in &c.reactions {
-            check_finite("constraint", &c.id, "coefficient", a)?;
-            if j >= n {
-                return Err(Error::Model(format!("constraint {:?} refers to reaction index {j}, model has {n}", c.id)));
-            }
-        }
-    }
-    Ok(())
 }

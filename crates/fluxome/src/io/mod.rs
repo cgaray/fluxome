@@ -15,6 +15,41 @@ use flate2::write::GzEncoder;
 
 use crate::{Error, Model};
 
+/// Resolve ID rewrites as a set. Keeping an original ID after a collision
+/// can block another rewrite, e.g. x, R_x, R_R_x. Follow that chain once.
+fn clean_ids<'a>(
+    ids: impl Iterator<Item = &'a str>,
+    clean: impl Fn(&str) -> String,
+    warnings: &mut Vec<String>,
+) -> indexmap::IndexMap<&'a str, String> {
+    let mut names = indexmap::IndexMap::new();
+    for id in ids {
+        names.entry(id).or_insert_with(|| clean(id));
+    }
+    let mut claims = std::collections::HashMap::new();
+    let mut keep = indexmap::IndexSet::new();
+    for (&id, target) in &names {
+        if let Some(other) = claims.insert(target.as_str(), id) {
+            keep.extend([other, id]);
+        }
+    }
+    let mut i = 0;
+    while let Some(id) = keep.get_index(i) {
+        if let Some(&other) = claims.get(id) {
+            keep.insert(other);
+        }
+        i += 1;
+    }
+    for id in keep {
+        let target = &mut names[id];
+        if target != id {
+            warnings.push(format!("id {id} kept as is: cleaning it gives {target}, which is taken"));
+            id.clone_into(target);
+        }
+    }
+    names
+}
+
 /// Accept integer-valued floats, but never round or saturate a charge.
 fn charge(id: &str, value: f64) -> Result<i32, Error> {
     let integer = value as i32;

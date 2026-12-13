@@ -217,6 +217,11 @@ def test_add_reaction():
     assert (a.lower_bound, a.name, a.subsystem) == (8.39, "maintenance", "x")
     assert m.add_reaction("back", "a <- b").bounds == (-1000.0, 0.0)
     # bad arguments add nothing
+    assert m.validate() is None
+    with pytest.raises(ValueError, match="coefficient"):
+        m.add_reaction("overflow", "1e308 fresh[new] + 1e308 fresh_new -> a")
+    assert "fresh_new" not in m.metabolites and "overflow" not in m.reactions
+    assert m.validate() is None
     n = len(m.reactions)
     with pytest.raises(ValueError, match="already has"):
         m.add_reaction("PGK", "a -> b")
@@ -1047,3 +1052,17 @@ def test_export_warning_can_stop_replacement(model, tmp_path):
         with pytest.raises(UserWarning, match="MAT omits metadata"):
             model.write(dest)
     assert dest.read_bytes() == b"original"
+
+
+def test_model_metadata_and_copy(model, tmp_path):
+    model.notes = {"source": "A & B", "tags": ["one", "two"]}
+    model.annotation = {"doi": "10.123/example", "sbo": "SBO:0000001"}
+    copy_model = model.copy()
+    copy_model.notes = {}
+    assert model.notes["source"] == "A & B"
+    for ext in ("json.gz", "xml.gz"):
+        path = tmp_path / f"metadata.{ext}"
+        model.write(path)
+        back = fluxome.read(path)
+        assert back.notes == model.notes
+        assert back.annotation == model.annotation

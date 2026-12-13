@@ -40,7 +40,6 @@
 //! else `model`. Annotations are written for the namespaces in the table
 //! above; others are dropped.
 
-use std::collections::HashMap;
 use std::io::Write;
 
 use flate2::Compression;
@@ -718,6 +717,7 @@ pub fn parse_with(bytes: &[u8], options: &MatOptions) -> Result<MatRead, Error> 
     };
     let mut f = Fields { fields, warnings: Vec::new() };
     let model = build(&mut f, var, options)?;
+    model.validate()?;
     Ok(MatRead { model, warnings: f.warnings })
 }
 
@@ -738,24 +738,16 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
     model.name = f.text("modelName").or(description.filter(|d| *d != model.id)).unwrap_or_default();
 
     // metabolite ids
-    let mut met_ids = raw_met_ids.clone();
-    if options.rewrite_met_ids {
-        let rewritten: Vec<String> = raw_met_ids
-            .iter()
-            .map(|id| bracketed(id, false).map_or_else(|| id.clone(), |(base, comp)| format!("{base}_{comp}")))
-            .collect();
-        let mut count: HashMap<&str, usize> = HashMap::new();
-        for id in &rewritten {
-            *count.entry(id).or_default() += 1;
-        }
-        for (i, new) in rewritten.iter().enumerate() {
-            if *new != raw_met_ids[i] && count[new.as_str()] > 1 {
-                f.warnings.push(format!("metabolite {} kept as is: {new} is taken", raw_met_ids[i]));
-            } else {
-                met_ids[i] = new.clone();
-            }
-        }
-    }
+    let met_ids = if options.rewrite_met_ids {
+        let ids = super::clean_ids(
+            raw_met_ids.iter().map(String::as_str),
+            |id| bracketed(id, false).map_or_else(|| id.to_owned(), |(base, comp)| format!("{base}_{comp}")),
+            &mut f.warnings,
+        );
+        raw_met_ids.iter().map(|id| ids[id.as_str()].clone()).collect()
+    } else {
+        raw_met_ids.clone()
+    };
 
     // compartments
     let comps = f.get("comps").and_then(Value::texts);
@@ -1085,8 +1077,8 @@ fn variable_name(id: &str) -> &str {
 }
 
 pub(super) fn write_warnings(model: &Model, warnings: &mut Vec<String>) {
-    let mut notes = 0;
-    let mut unsupported = 0;
+    let mut notes = model.notes.len();
+    let mut unsupported = model.annotation.len();
     let mut count = |annotation: &Annotation, n: usize, table: &[(&str, &str, Kind)]| {
         notes += n;
         unsupported += annotation.keys().filter(|key| !table.iter().any(|(_, ns, _)| key == ns)).count();
@@ -1245,6 +1237,7 @@ fn to_struct(model: &Model) -> Out {
 }
 
 fn write(model: &Model, compress: bool) -> Result<Vec<u8>, Error> {
+    model.validate()?;
     if model.reactions.is_empty() || model.metabolites.is_empty() {
         return Err(mat_error("MAT export requires at least one reaction and one metabolite"));
     }

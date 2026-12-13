@@ -160,6 +160,7 @@ impl Check<'_> {
 
     pub fn run(self) -> Result<QualityReport, Error> {
         let m = self.model;
+        m.validate()?;
         let roles = Roles::of(m);
         let mut findings = vec![mass_balance(m, &roles), charge_balance(m, &roles)];
         if self.flux {

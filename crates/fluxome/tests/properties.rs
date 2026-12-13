@@ -220,6 +220,82 @@ fn generated_models_are_varied() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
+    // Reference constraints by name independently of the model's numeric slots.
+    #[test]
+    fn edits_keep_references(steps in prop::collection::vec((0..10u8, 0..8u8, 0..8u8), 32..129)) {
+        let mut m = Model::default();
+        let mut ids = Vec::<String>::new();
+        let mut links = Vec::<(String, Vec<String>)>::new();
+        for (op, a, b) in steps {
+            let (id, other) = (format!("r{a}"), format!("r{b}"));
+            let pos = ids.iter().position(|x| x == &id);
+            match op {
+                0 | 1 => {
+                    let result = m.add_reaction(fluxome::Reaction { id: id.clone(), ..Default::default() });
+                    prop_assert_eq!(result.is_ok(), pos.is_none());
+                    if pos.is_none() { ids.push(id); }
+                }
+                2 => {
+                    prop_assert_eq!(m.remove_reactions([&*id]).is_ok(), pos.is_some());
+                    ids.retain(|x| x != &id);
+                    for (_, names) in &mut links { names.retain(|x| x != &id); }
+                }
+                3 => {
+                    if let Some(i) = pos && !ids.contains(&other) {
+                        m.reactions_mut()[i].id = other.clone();
+                        ids[i] = other.clone();
+                        for (_, names) in &mut links {
+                            for name in names.iter_mut().filter(|x| **x == id) { name.clone_from(&other); }
+                        }
+                    }
+                }
+                4 => {
+                    let expected = !links.iter().any(|(key, _)| key == &id);
+                    let result = m.constrain(&id, ids.iter().map(|x| (x.as_str(), 1.)), ..=1.);
+                    prop_assert_eq!(result.is_ok(), expected);
+                    if expected { links.push((id, ids.clone())); }
+                }
+                5 => {
+                    m.reactions_mut().reverse();
+                    ids.reverse();
+                }
+                6 => {
+                    if let Some(i) = pos {
+                        let j = b as usize % ids.len();
+                        m.reactions_mut().swap(i, j);
+                        ids.swap(i, j);
+                    }
+                }
+                7 => {
+                    let before = io::json::to_string(&m).unwrap();
+                    prop_assert!(m.remove_reactions([id.as_str(), "absent"]).is_err());
+                    prop_assert_eq!(io::json::to_string(&m).unwrap(), before);
+                }
+                8 => {
+                    m = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+                }
+                _ => {
+                    let expected = links.iter().any(|(key, _)| key == &id);
+                    prop_assert_eq!(m.remove_constraints([&*id]).is_ok(), expected);
+                    links.retain(|(key, _)| key != &id);
+                }
+            }
+            m.validate().unwrap();
+            prop_assert_eq!(m.num_reactions(), ids.len());
+            prop_assert_eq!(m.constraints().len(), links.len());
+            for (i, name) in ids.iter().enumerate() {
+                prop_assert_eq!(m.reaction_index(name), Some(i));
+                prop_assert_eq!(&m.reactions()[i].id, name);
+            }
+            for (i, (key, expected)) in links.iter().enumerate() {
+                prop_assert_eq!(m.constraint_index(key), Some(i));
+                let c = &m.constraints()[i];
+                prop_assert_eq!(&c.id, key);
+                prop_assert!(c.reactions.iter().map(|&(j, _)| &m.reactions()[j].id).eq(expected));
+            }
+        }
+    }
+
     #[test]
     fn ids_follow_first_insertion(keys in prop::collection::vec("[aAé界0-3]{1,3}", 1..80)) {
         let mut model = Model::default();

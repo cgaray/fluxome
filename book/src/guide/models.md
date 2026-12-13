@@ -20,7 +20,11 @@ model.reactions_mut()[j].name = "glucokinase".into();
 model.reactions_mut()[j].id = "GLK".into();          // lookups follow the new id
 ```
 
-`reactions_mut()` gives a slice, so it can change every field but not the number of reactions. Reactions, metabolites, genes and constraints are added and removed only with the methods below, because other parts of the model refer to them by index: a reaction's metabolites, a gene rule's genes, a constraint's reactions. The methods keep those indices right. Renaming two reactions to the same id panics.
+When you reorder reactions, metabolites or genes, Fluxome updates internal references when the edit ends. For example, after `model.reactions_mut().reverse()`, each constraint still refers to the same reaction IDs. Look up any numeric positions you saved before the reorder again.
+
+**Finish a reorder before renaming multiple IDs.** Within one edit, references follow IDs that still exist. Fluxome pairs the remaining old and new names in list order. Duplicate IDs panic when the edit ends. Use the add and remove methods to change the size of a list.
+
+After direct field edits, call `model.validate()?` in Rust or `model.validate()` in Python. This checks IDs, references, bounds and coefficients without solving. Readers, writers, quality checks and solver construction use the same check. Direct edits can leave invalid data in memory. Validation reports the first error without changing the model.
 
 ## Ids and indices
 
