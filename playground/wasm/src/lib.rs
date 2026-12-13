@@ -8,7 +8,6 @@
 //! and `dealloc`. Every answer has `"ok"`, and on failure `"error"`.
 
 use std::cell::{RefCell, UnsafeCell};
-use std::io::Read;
 
 use fluxome::{Model, io};
 use serde_json::{Value, json};
@@ -82,30 +81,12 @@ pub unsafe extern "C" fn dispatch(ptr: *const u8, len: usize) {
     answer(request.and_then(|r| handle(&r)));
 }
 
-/// Reads `name\0bytes` as JSON, SBML or MATLAB, gzipped or not, by the
-/// name's extension, or else by the content.
+/// The worker sends the UTF-8 file name, a NUL separator and the upload.
 fn read_model(buf: &[u8]) -> Result<Model, String> {
     let split = buf.iter().position(|&b| b == 0).ok_or("no file name")?;
-    let name = String::from_utf8_lossy(&buf[..split]).to_lowercase();
-    let mut bytes = buf[split + 1..].to_vec();
-    let name = match name.strip_suffix(".gz") {
-        Some(stem) => {
-            let mut out = Vec::new();
-            flate2::read::MultiGzDecoder::new(&bytes[..]).read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
-            bytes = out;
-            stem.to_string()
-        }
-        None => name,
-    };
-    let text = || String::from_utf8(bytes.clone()).map_err(|_| format!("{name} isn't text"));
-    let model = if name.ends_with(".mat") || bytes.starts_with(b"MATLAB") {
-        io::mat::parse(&bytes)
-    } else if name.ends_with(".json") || bytes.trim_ascii_start().starts_with(b"{") {
-        io::json::parse(&text()?)
-    } else {
-        io::sbml::parse(&text()?)
-    };
-    model.map_err(|e| e.to_string())
+    let name = &buf[..split];
+    let bytes = &buf[split + 1..];
+    io::read_bytes(&String::from_utf8_lossy(name), bytes).map(|(model, _)| model).map_err(|e| e.to_string())
 }
 
 /// What the page shows of a model: its reactions (with equations, bounds and

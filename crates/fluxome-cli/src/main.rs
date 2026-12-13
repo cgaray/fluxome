@@ -1459,18 +1459,28 @@ impl<W: Write> Out<W> {
     }
 }
 
-fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn std::error::Error>> {
+fn run<'a>(
+    cli: &'a Cli,
+    out: &mut Out<impl Write>,
+    err: Style,
+    model: &mut Option<&'a Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
     fluxome::solver::set_default_solver(cli.solver)?;
+    // Keep the path for the 'find' hint, including errors during input processing.
+    let mut load = |input: &'a Input| {
+        *model = Some(&input.model);
+        read(input, err)
+    };
     match &cli.command {
-        Command::Info { input } => out.info(&read(input, err)?)?,
-        Command::Find { input, query } => out.find(&read(input, err)?, query)?,
+        Command::Info { input } => out.info(&load(input)?)?,
+        Command::Find { input, query } => out.find(&load(input)?, query)?,
         Command::Show { input, ids } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let items = ids.iter().map(|id| Item::of(&m, id)).collect::<Result<Vec<_>, _>>()?;
             out.show(&m, &items)?
         }
         Command::Fba { input, all, summary, loopless, geometric } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut sol = if *geometric { m.geometric_fba().run()? } else { m.fba()? };
             if *loopless {
                 sol = m.remove_loops(&sol)?;
@@ -1478,7 +1488,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             if *summary { out.summary(&m, &sol)? } else { out.fluxes(&m, &sol, *all, &Report::default())? }
         }
         Command::Pfba { input, fraction, all, summary, loopless } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut sol = m.pfba().fraction(*fraction).run()?;
             if *loopless {
                 sol = m.remove_loops(&sol)?;
@@ -1491,7 +1501,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
         }
         Command::Fva { input, reactions, fraction, loopless } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut fva = m.fva().fraction(*fraction);
             if *loopless {
                 fva = fva.loopless();
@@ -1502,7 +1512,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.ranges(&m, &fva.run()?, *fraction)?;
         }
         Command::Delete { input, ids, reactions, pairs, threshold, lethal, moma, room } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut scan = m.deletions();
             if *reactions {
                 scan = scan.reactions();
@@ -1522,7 +1532,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.deletions(&m, &scan.run()?, !reactions, *threshold, *lethal)?;
         }
         Command::Check { input, quick, all, strict } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let report = m.check().flux(!quick).run()?;
             out.check(&m, &report, *all)?;
             if *strict && report.iter().any(|f| f.verdict() == Verdict::Fail) {
@@ -1531,7 +1541,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
         }
         Command::Sample { input, samples, thinning, seed, fraction } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut sampler = m.sample(*samples).thinning(*thinning).seed(*seed);
             if let Some(f) = fraction {
                 sampler = sampler.fraction(*f);
@@ -1539,7 +1549,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.samples(&m, &sampler.run()?, *thinning, *seed, *fraction)?;
         }
         Command::Gapfill { input, universal, growth, alternatives, exchanges } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let db = fluxome::read(universal)?;
             let mut fill = m.gapfill(&db).alternatives(*alternatives).exchanges(*exchanges);
             if let Some(g) = growth {
@@ -1576,7 +1586,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
         }
         Command::Dfba { input, biomass, metabolites, uptakes, step, until } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut sim = m.dfba().biomass(*biomass).step(*step).until(*until);
             for s in metabolites {
                 let (id, c) = s.split_once('=').ok_or_else(|| format!("--metabolite {s:?}: expected EXCHANGE=MM"))?;
@@ -1594,7 +1604,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.dfba(&sim.run()?)?;
         }
         Command::Eflux { input, expression, normalize, pfba, all } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let (expr, coverage) = read_expression(&m, expression, err)?;
             let mut fields = Vec::new();
             let sol = m
@@ -1609,7 +1619,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.fluxes(&m, &sol, *all, &Report { fields, coverage: Some(coverage), ..Report::default() })?;
         }
         Command::Gimme { input, expression, threshold, fraction, all } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let (expr, coverage) = read_expression(&m, expression, err)?;
             let mut fields = Vec::new();
             let mut gimme = m.gimme(&expr).rules(expression.and_op.combine(), expression.or_op.combine()).fraction(*fraction);
@@ -1630,7 +1640,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.fluxes(&m, &r.solution, *all, &Report { fields, labels, column: None, coverage: Some(coverage) })?;
         }
         Command::Imat { input, expression, low, high, epsilon, all, time_limit } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let (expr, coverage) = read_expression(&m, expression, err)?;
             let mut fields = Vec::new();
             let mut imat = m.imat(&expr).rules(expression.and_op.combine(), expression.or_op.combine()).epsilon(*epsilon);
@@ -1672,7 +1682,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.fluxes(&m, &r.solution, *all, &Report { fields, labels, column: Some("call"), coverage: Some(coverage) })?;
         }
         Command::Envelope { input, target, x, points } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut envelope = m.envelope(target.as_str()).points(*points);
             if !x.is_empty() {
                 envelope = envelope.x(x.iter().flat_map(|r| r.split(',')));
@@ -1680,11 +1690,11 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.envelope(&m, &envelope.run()?)?;
         }
         Command::Plane { input, x, y, points } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             out.plane(&m, &m.phase_plane(x.as_str(), y.as_str()).points(*points).run()?)?;
         }
         Command::Medium { input, growth, minimize_components, alternatives } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let search = m.minimal_medium().growth(*growth);
             let (media, fewest) = match alternatives {
                 Some(k) => (search.alternatives(*k)?, true),
@@ -1694,7 +1704,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             out.media(&m, &media, *growth, fewest)?;
         }
         Command::Optknock { input, target, knockouts, min_growth, candidates } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut ok = m.optknock(target.as_str()).max_knockouts(*knockouts).min_growth(*min_growth);
             if !candidates.is_empty() {
                 ok = ok.candidates(candidates.iter());
@@ -1728,6 +1738,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
         }
         Command::Community { models, names } => {
+            *model = models.first().map(PathBuf::as_path);
             let read: Vec<Model> = models.iter().map(fluxome::read).collect::<Result<_, _>>()?;
             let names: Vec<String> = if names.is_empty() {
                 // file stems, made unique (`a`, `a_2`, ...)
@@ -1775,12 +1786,12 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             }
         }
         Command::Fastcc { input, out: path } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let kept = m.fastcc().run()?;
             subnetwork(out, &m, &kept, path.as_deref(), "consistent")?;
         }
         Command::Fastcore { input, core, out: path } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             let mut ids = Vec::new();
             for c in core {
                 match c.strip_prefix('@') {
@@ -1794,7 +1805,7 @@ fn run(cli: Cli, out: &mut Out<impl Write>, err: Style) -> Result<(), Box<dyn st
             subnetwork(out, &m, &kept, path.as_deref(), "kept")?;
         }
         Command::Convert { input, out: path } => {
-            let m = read(input, err)?;
+            let m = load(input)?;
             fluxome::io::write(&m, path)?;
             match out.format {
                 Format::Json => writeln!(
@@ -1913,7 +1924,7 @@ fn main() -> ExitCode {
         // usage errors as JSON too, on stdout beside clap's text on stderr
         Err(e) if e.use_stderr() && std::env::args_os().skip(1).any(|a| a == "--json") => {
             let text = e.to_string();
-            let message = text.lines().next().unwrap_or_default().trim_start_matches("error: ");
+            let message = text.trim_end().trim_start_matches("error: ");
             let _ = writeln!(std::io::stdout(), "{}", json!({"error": {"kind": "usage", "message": message}}));
             e.exit()
         }
@@ -1934,34 +1945,11 @@ fn main() -> ExitCode {
         Format::Pretty
     };
     let err_style = Style { color: color(std::io::stderr().is_terminal()) };
-    let model = match &cli.command {
-        Command::Info { input }
-        | Command::Find { input, .. }
-        | Command::Show { input, .. }
-        | Command::Fba { input, .. }
-        | Command::Pfba { input, .. }
-        | Command::Fva { input, .. }
-        | Command::Delete { input, .. }
-        | Command::Check { input, .. }
-        | Command::Gapfill { input, .. }
-        | Command::Dfba { input, .. }
-        | Command::Fastcc { input, .. }
-        | Command::Optknock { input, .. }
-        | Command::Fastcore { input, .. }
-        | Command::Sample { input, .. }
-        | Command::Eflux { input, .. }
-        | Command::Gimme { input, .. }
-        | Command::Imat { input, .. }
-        | Command::Envelope { input, .. }
-        | Command::Plane { input, .. }
-        | Command::Medium { input, .. }
-        | Command::Convert { input, .. } => input.model.clone(),
-        Command::Community { models, .. } => models[0].clone(),
-    };
     let progress = std::io::stderr().is_terminal().then(|| progress::Progress::start(err_style));
     let w = progress::Quiet { w: BufWriter::new(stdout.lock()), progress: progress.clone() };
     let mut out = Out { w, format, style: Style { color: color(tty) } };
-    let result = run(cli, &mut out, err_style);
+    let mut model = None;
+    let result = run(&cli, &mut out, err_style, &mut model);
     if let Some(p) = &progress {
         p.stop();
     }
@@ -1972,7 +1960,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            report(e.as_ref(), Some(&model), err_style);
+            report(e.as_ref(), model, err_style);
             if format == Format::Json {
                 // stdout may be closed; the error is on stderr either way
                 let _ = writeln!(out.w, "{}", error_json(e.as_ref())).and_then(|()| out.w.flush());

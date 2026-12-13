@@ -21,6 +21,35 @@ fn examples(dir: &Path, command: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+fn commands(main: &str) -> Vec<&str> {
+    let commands: Vec<&str> = main
+        .split_once("Commands:\n")
+        .unwrap()
+        .1
+        .lines()
+        .map_while(|l| l.strip_prefix("  "))
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|c| *c != "help")
+        .collect();
+    assert!(commands.len() > 20, "{commands:?}");
+    commands
+}
+
+#[test]
+fn json_usage_keeps_missing_arguments() {
+    let dir = Path::new(".");
+    let help = String::from_utf8(fluxome(dir, &["--help"]).stdout).unwrap();
+    for command in commands(&help) {
+        let out = fluxome(dir, &[command, "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{command}");
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let diagnostic = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(value["error"]["kind"], "usage");
+        assert!(diagnostic.contains("<MODEL"), "{command}: {diagnostic}");
+        assert_eq!(value["error"]["message"], diagnostic.trim().trim_start_matches("error: "), "{command}");
+    }
+}
+
 #[test]
 fn every_help_example_runs() {
     let dir = std::env::temp_dir().join(format!("fluxome-examples-{}", std::process::id()));
@@ -38,16 +67,7 @@ fn every_help_example_runs() {
     std::fs::write(dir.join("expression.tsv"), table).unwrap();
 
     let main = String::from_utf8(fluxome(&dir, &["--help"]).stdout).unwrap();
-    let commands: Vec<&str> = main
-        .split_once("Commands:\n")
-        .unwrap()
-        .1
-        .lines()
-        .map_while(|l| l.strip_prefix("  "))
-        .filter_map(|l| l.split_whitespace().next())
-        .filter(|c| *c != "help")
-        .collect();
-    assert!(commands.len() > 20, "{commands:?}");
+    let commands = commands(&main);
     let mut ran = examples(&dir, None).len();
     for c in &commands {
         let lines = examples(&dir, Some(c));
