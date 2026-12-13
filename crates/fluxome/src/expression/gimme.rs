@@ -16,7 +16,8 @@ use std::ops::Index;
 
 use crate::analysis::moma::model_objective;
 use crate::analysis::{keep_optimum, problem_for};
-use crate::expression::{Combine, Expression, abs_terms, quantile, sum};
+use crate::expression::{Combine, Expression, abs_terms, sum};
+use crate::stats::quantile;
 use crate::{Error, Model, Solution, Solver};
 
 /// GIMME; see [`Model::gimme`].

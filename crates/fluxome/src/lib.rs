@@ -120,6 +120,7 @@ mod model;
 mod problem;
 pub mod progress;
 pub mod solver;
+mod stats;
 
 pub use analysis::deletions::{Deletion, DeletionResult, Deletions};
 pub use analysis::envelope::{Envelope, EnvelopePoint, EnvelopeResult, PhasePlane, PhasePlaneResult, PhasePoint};

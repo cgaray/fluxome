@@ -189,19 +189,6 @@ pub struct Coverage {
     pub missing: Vec<String>,
 }
 
-/// The `q`-quantile of `values` (`0 <= q <= 1`), interpolating linearly
-/// between order statistics; `None` if there are no values.
-pub(crate) fn quantile(values: impl IntoIterator<Item = f64>, q: f64) -> Option<f64> {
-    let mut v: Vec<f64> = values.into_iter().collect();
-    if v.is_empty() {
-        return None;
-    }
-    v.sort_by(f64::total_cmp);
-    let pos = q.clamp(0.0, 1.0) * (v.len() - 1) as f64;
-    let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
-    Some(v[lo] + (pos - lo as f64) * (v[hi] - v[lo]))
-}
-
 /// `|v_j|` as LP terms to minimize, with weight `w`: `w v` or `-w v` for a
 /// reaction that runs one way, else `w (p + q)` with `v = p - q` through two
 /// added columns.
@@ -237,12 +224,5 @@ mod tests {
         assert!("b1\t1\nb1\t2\n".parse::<Expression>().is_err());
         assert!("b1\t1\nb2\tx\n".parse::<Expression>().is_err());
         assert!("b1\t1\t2\n".parse::<Expression>().is_err());
-    }
-
-    #[test]
-    fn quantiles() {
-        assert_eq!(quantile([3.0, 1.0, 2.0, 4.0], 0.5), Some(2.5));
-        assert_eq!(quantile([3.0, 1.0, 2.0], 1.0), Some(3.0));
-        assert_eq!(quantile([], 0.5), None);
     }
 }
