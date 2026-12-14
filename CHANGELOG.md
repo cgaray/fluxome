@@ -4,6 +4,10 @@ Changes that matter to people using fluxome: the library, the `fluxome`
 command and the Python package. A release's GitHub notes start with its
 section here.
 
+## 0.2.6 - 2026-12-13
+
+- Repeated coefficients in reactions, constraints and solver objectives now retain small contributions when larger terms cancel. If your inputs contain repeated terms, rebuild from the original data and rerun the analysis. Reloading a model saved after a coefficient was lost cannot restore it.
+
 ## 0.2.5 - 2026-12-13
 
 ### Fixed
