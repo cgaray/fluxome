@@ -621,7 +621,7 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
         let lower = param(&r.lower_param, &r.id, &mut warnings).or(v1.0).or(r.law_lower);
         let upper = param(&r.upper_param, &r.id, &mut warnings).or(v1.1).or(r.law_upper);
         let objective_coefficient = match objective {
-            Some(o) => o.terms.iter().filter(|(id, _)| *id == r.id).map(|t| t.1).sum(),
+            Some(_) => -0.0, // Accumulate in document order once the reaction index is complete.
             None => r.law_objective.unwrap_or(0.0),
         };
         let id = rxn_ids[r.id.as_str()].clone();
@@ -664,8 +664,10 @@ pub fn parse_with(text: &str, options: &SbmlOptions) -> Result<SbmlRead, Error> 
     }
     if let Some(o) = objective {
         model.maximize = o.maximize;
-        for (id, _) in &o.terms {
-            if !rxn_ids.contains_key(id.as_str()) {
+        for (id, coefficient) in &o.terms {
+            if let Some(j) = rxn_ids.get(id.as_str()).and_then(|clean| model.reaction_index(clean)) {
+                model.reactions[j].objective_coefficient += coefficient;
+            } else {
                 warnings.push(format!("objective reaction {id} not in model"));
             }
         }
@@ -1297,6 +1299,21 @@ fn write_gpr(x: &mut Xml, gpr: &Gpr, gene_ids: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn objective_terms_use_original_ids_and_accumulate_in_order() {
+        let xml = r#"<sbml><model><listOfReactions>
+            <reaction id="R_x__45__y"/><reaction id="R_z"/>
+            </listOfReactions><listOfObjectives activeObjective="b">
+            <objective id="a"><fluxObjective reaction="R_z" coefficient="7"/></objective>
+            <objective id="b"><fluxObjective reaction="R_x__45__y" coefficient="2"/>
+            <fluxObjective reaction="missing"/><fluxObjective reaction="R_x__45__y" coefficient="3"/>
+            </objective></listOfObjectives></model></sbml>"#;
+        let result = parse_with(xml, &SbmlOptions::default()).unwrap();
+        assert_eq!(result.model.reactions[0].objective_coefficient, 5.0);
+        assert_eq!(result.model.reactions[1].objective_coefficient, 0.0);
+        assert!(result.warnings.iter().any(|w| w == "objective reaction missing not in model"));
+    }
 
     #[test]
     fn id_decoding() {

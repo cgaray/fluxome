@@ -116,13 +116,27 @@ impl Ids {
         }
         let lower = id.to_ascii_lowercase();
         let limit = (id.chars().count() / 4).clamp(1, 3);
-        let near = self
-            .ids
-            .iter()
-            .map(|x| (strsim::osa_distance(&lower, &x.to_ascii_lowercase()), x))
-            .filter(|(d, _)| *d <= limit)
-            .min_by_key(|(d, _)| *d)
-            .map(|(_, x)| x.to_string());
+        let mut near = None;
+        let mut best = limit + 1;
+        let mut rows = [Vec::new(), Vec::new(), Vec::new()];
+        for x in &self.ids {
+            let distance = if lower.is_ascii() && x.is_ascii() {
+                ascii_distance(lower.as_bytes(), x.as_bytes(), best - 1, &mut rows)
+            } else {
+                strsim::osa_distance(&lower, &x.to_ascii_lowercase())
+            };
+            if distance < best {
+                near = Some(x);
+                best = distance;
+                // The case-insensitive exact match was checked above. Keep the first tie.
+                if best <= 1 {
+                    break;
+                }
+            }
+        }
+        if let Some(x) = near {
+            return Some(x.to_string());
+        }
         let only = |test: &dyn Fn(&str) -> bool| {
             let mut hits = self.ids.iter().filter(|x| test(&x.to_ascii_lowercase()));
             match (hits.next(), hits.next()) {
@@ -130,8 +144,48 @@ impl Ids {
                 _ => None,
             }
         };
-        near.or_else(|| only(&|x| x.starts_with(&lower))).or_else(|| only(&|x| x.contains(&lower)))
+        only(&|x| x.starts_with(&lower)).or_else(|| only(&|x| x.contains(&lower)))
     }
+}
+
+/// Optimal string alignment for ASCII IDs. Costs above the cutoff are irrelevant.
+/// Only cells within `limit` of the diagonal can contribute to a match.
+fn ascii_distance(a: &[u8], b: &[u8], limit: usize, rows: &mut [Vec<usize>; 3]) -> usize {
+    let miss = limit + 1;
+    if a.len().abs_diff(b.len()) > limit {
+        return miss;
+    }
+    let [mut older, mut prev, mut curr] = rows.each_mut();
+    for row in [&mut *older, &mut *prev, &mut *curr] {
+        row.resize(a.len() + 1, miss);
+    }
+    for (j, cell) in prev.iter_mut().take(limit + 2).enumerate() {
+        *cell = j;
+    }
+    for i in 1..=b.len() {
+        let lo = i.saturating_sub(limit).max(1);
+        let hi = (i + limit).min(a.len());
+        curr[lo - 1] = if lo == 1 { i } else { miss };
+        let mut min = curr[lo - 1];
+        for j in lo..=hi {
+            let cost = usize::from(!a[j - 1].eq_ignore_ascii_case(&b[i - 1]));
+            let mut d = (prev[j].min(curr[j - 1]) + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[j - 1].eq_ignore_ascii_case(&b[i - 2]) && a[j - 2].eq_ignore_ascii_case(&b[i - 1]) {
+                d = d.min(older[j - 2] + 1);
+            }
+            curr[j] = d;
+            min = min.min(d);
+        }
+        if min > limit {
+            return miss;
+        }
+        if hi < a.len() {
+            curr[hi + 1] = miss;
+        }
+        std::mem::swap(&mut older, &mut prev);
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[a.len()]
 }
 
 /// An id or an index naming one entity of a model: `"PGK"`, `String`, or
@@ -177,6 +231,21 @@ impl Key for &usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_distance_matches_full_distance_with_reused_rows() {
+        let mut rows = Default::default();
+        let words: Vec<_> = (1..128).map(|i| format!("{i:b}")[1..].replace('1', "A")).collect();
+        for a in &words {
+            for b in &words {
+                let expected = strsim::osa_distance(&a.to_ascii_lowercase(), &b.to_ascii_lowercase());
+                for limit in (1..=3).rev() {
+                    let d = ascii_distance(a.to_ascii_lowercase().as_bytes(), b.as_bytes(), limit, &mut rows);
+                    assert_eq!(d.min(limit + 1), expected.min(limit + 1), "{a} {b} {limit}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn repeated_ids_keep_their_first_position() {

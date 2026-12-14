@@ -226,3 +226,19 @@ fn picks_the_variable() {
     let options = MatOptions { variable: Some("other".into()), ..Default::default() };
     assert!(mat::parse_with(&bytes, &options).unwrap_err().to_string().contains("no variable other"));
 }
+
+#[test]
+fn export_keeps_declared_compartments_then_first_use_order() {
+    let model = io::json::parse(
+        r#"{"compartments":{"z":"Declared"},"metabolites":[
+            {"id":"a","compartment":"b"},{"id":"b","compartment":"z"},
+            {"id":"c","compartment":"a"},{"id":"d","compartment":"b"}
+        ],"reactions":[{"id":"r","metabolites":{"a":1}}]}"#,
+    )
+    .unwrap();
+    let restored = mat::parse(&mat::to_bytes(&model).unwrap()).unwrap();
+    let comps: Vec<_> = restored.compartments().iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    assert_eq!(comps, [("z", "Declared"), ("b", ""), ("a", "")]);
+    let ids: Vec<_> = restored.metabolites().iter().map(|m| m.compartment.as_str()).collect();
+    assert_eq!(ids, ["b", "z", "a", "b"]);
+}

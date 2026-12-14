@@ -8,6 +8,7 @@ mod examples;
 mod progress;
 mod style;
 
+use std::collections::HashMap;
 use std::io::{BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -579,7 +580,7 @@ fn objective_text(m: &Model) -> String {
 }
 
 /// A reaction, metabolite or gene of a model, by index.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum Item {
     Reaction(usize),
     Metabolite(usize),
@@ -631,14 +632,38 @@ impl Item {
         }
     }
 
-    /// The reactions a metabolite or gene takes part in.
-    fn reactions(self, m: &Model) -> Vec<usize> {
-        let uses = |j: usize| match self {
-            Item::Reaction(_) => false,
-            Item::Metabolite(i) => m.reactions()[j].metabolites.iter().any(|&(k, _)| k == i),
-            Item::Gene(g) => m.reactions()[j].gpr.as_ref().is_some_and(|r| r.genes().contains(&g)),
-        };
-        (0..m.num_reactions()).filter(|&j| uses(j)).collect()
+    /// Collect only requested memberships, preserving model order for all output formats.
+    fn memberships(m: &Model, items: &[Item]) -> HashMap<Item, Vec<usize>> {
+        let mut hits = HashMap::new();
+        let (mut mets, mut genes) = (false, false);
+        for &item in items {
+            match item {
+                Item::Reaction(_) => continue,
+                Item::Metabolite(_) => mets = true,
+                Item::Gene(_) => genes = true,
+            }
+            hits.entry(item).or_insert_with(Vec::new);
+        }
+        if hits.is_empty() {
+            return hits;
+        }
+        for (j, r) in m.reactions().iter().enumerate() {
+            if mets {
+                for &(i, _) in &r.metabolites {
+                    if let Some(rows) = hits.get_mut(&Item::Metabolite(i)) {
+                        rows.push(j);
+                    }
+                }
+            }
+            if genes && let Some(rule) = &r.gpr {
+                for g in rule.genes() {
+                    if let Some(rows) = hits.get_mut(&Item::Gene(g)) {
+                        rows.push(j);
+                    }
+                }
+            }
+        }
+        hits
     }
 
     /// Field name and value, as shown and in TSV.
@@ -667,7 +692,7 @@ impl Item {
         f
     }
 
-    fn json(self, m: &Model) -> Value {
+    fn json(self, m: &Model, reactions: &[usize]) -> Value {
         let mut o = json!({"kind": self.kind(), "id": self.id(m), "name": self.name(m)});
         let map = o.as_object_mut().expect("an object");
         match self {
@@ -692,7 +717,7 @@ impl Item {
             Item::Gene(_) => {}
         }
         if !matches!(self, Item::Reaction(_)) {
-            let ids: Vec<&str> = self.reactions(m).into_iter().map(|j| m.reactions()[j].id.as_str()).collect();
+            let ids: Vec<&str> = reactions.iter().map(|&j| m.reactions()[j].id.as_str()).collect();
             map.insert("reactions".into(), json!(ids));
         }
         o
@@ -777,9 +802,11 @@ impl<W: Write> Out<W> {
     }
 
     fn show(&mut self, m: &Model, items: &[Item]) -> std::io::Result<()> {
+        let hits = Item::memberships(m, items);
+        let reactions = |x: &Item| hits.get(x).map(Vec::as_slice).unwrap_or_default();
         match self.format {
             Format::Json => {
-                let items: Vec<Value> = items.iter().map(|x| x.json(m)).collect();
+                let items: Vec<Value> = items.iter().map(|x| x.json(m, reactions(x))).collect();
                 writeln!(self.w, "{}", json!({"items": items}))
             }
             Format::Tsv => self.tsv(|w| {
@@ -791,7 +818,7 @@ impl<W: Write> Out<W> {
                     for (k, v) in x.fields(m) {
                         w.write_record([id, k, &v])?;
                     }
-                    for j in x.reactions(m) {
+                    for &j in reactions(&x) {
                         w.write_record([id, "reaction", &m.reactions()[j].id])?;
                     }
                 }
@@ -811,10 +838,10 @@ impl<W: Write> Out<W> {
                         s.dim(&format!("{}{}", x.kind(), if name.is_empty() { String::new() } else { format!(" · {name}") }))
                     )?;
                     write!(self.w, "{}", fields(s, &x.fields(m)))?;
-                    let reactions = x.reactions(m);
+                    let reactions = reactions(&x);
                     if !reactions.is_empty() {
                         let mut t = table(s, &[("reaction", Align::Left), ("equation", Align::Left)]);
-                        for j in reactions {
+                        for &j in reactions {
                             t.add_row(vec![m.reactions()[j].id.clone(), s.dim(&m.equation(j).unwrap_or_default())]);
                         }
                         writeln!(self.w, "{}", t.trim_fmt())?;

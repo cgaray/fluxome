@@ -40,6 +40,7 @@
 //! else `model`. Annotations are written for the namespaces in the table
 //! above; others are dropped.
 
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
 use flate2::Compression;
@@ -770,6 +771,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
     let comp_names = f.texts("compNames", comps.len()).unwrap_or_else(|| vec![String::new(); comps.len()]);
     model.compartments =
         comps.iter().zip(&comp_names).map(|(id, name)| Compartment { id: id.clone(), name: name.clone() }).collect();
+    let mut known: HashSet<_> = comps.iter().cloned().collect();
     let mut met_compartment = Vec::with_capacity(m);
     for (i, raw) in raw_met_ids.iter().enumerate() {
         let comp = match &met_comps {
@@ -782,7 +784,8 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
             },
             None => compartment_from_id(raw).unwrap_or_default().to_string(),
         };
-        if !comp.is_empty() && !model.compartments.iter().any(|c| c.id == comp) {
+        if !comp.is_empty() && !known.contains(&comp) {
+            known.insert(comp.clone());
             model.compartments.push(Compartment { id: comp.clone(), name: String::new() });
         }
         met_compartment.push(comp);
@@ -1146,26 +1149,30 @@ fn to_struct(model: &Model) -> Out {
     fields.push(("metNames", cell(&|i| mets[i].name.clone(), mets.len())));
     fields.push(("metFormulas", cell(&|i| mets[i].formula.clone().unwrap_or_default(), mets.len())));
     fields.push(("metCharges", Out::Numbers(mets.iter().map(|m| m.charge.map_or(f64::NAN, f64::from)).collect())));
-    let mut comps: Vec<&Compartment> = model.compartments.iter().collect();
-    let extra: Vec<Compartment> = {
-        let mut extra: Vec<Compartment> = Vec::new();
-        for m in mets {
-            if !m.compartment.is_empty()
-                && !comps.iter().any(|c| c.id == m.compartment)
-                && !extra.iter().any(|c| c.id == m.compartment)
-            {
-                extra.push(Compartment { id: m.compartment.clone(), name: String::new() });
-            }
+    // Keep declared order, then append missing compartments in first-use order.
+    let mut ids = Vec::new();
+    let mut names = Vec::new();
+    let mut indices = HashMap::new();
+    for c in &model.compartments {
+        ids.push(c.id.clone());
+        names.push(c.name.clone());
+        indices.entry(c.id.as_str()).or_insert(ids.len() as i32);
+    }
+    for m in mets {
+        if !m.compartment.is_empty() {
+            indices.entry(m.compartment.as_str()).or_insert_with(|| {
+                ids.push(m.compartment.clone());
+                names.push(String::new());
+                ids.len() as i32
+            });
         }
-        extra
-    };
-    comps.extend(&extra);
-    if !comps.is_empty() {
-        fields.push(("comps", Out::Cell(comps.iter().map(|c| c.id.clone()).collect())));
-        fields.push(("compNames", Out::Cell(comps.iter().map(|c| c.name.clone()).collect())));
+    }
+    if !ids.is_empty() {
+        fields.push(("comps", Out::Cell(ids)));
+        fields.push(("compNames", Out::Cell(names)));
         if mets.iter().all(|m| !m.compartment.is_empty()) {
-            let index = |m: &Metabolite| comps.iter().position(|c| c.id == m.compartment).unwrap() as i32 + 1;
-            fields.push(("metComps", Out::Integers(mets.iter().map(index).collect())));
+            let values = mets.iter().map(|m| indices[m.compartment.as_str()]).collect();
+            fields.push(("metComps", Out::Integers(values)));
         }
     }
     annotation_fields(&mut fields, &mets.iter().map(|m| &m.annotation).collect::<Vec<_>>(), MET_ANNOTATIONS);
