@@ -572,3 +572,59 @@ fn set_bounds_and_without() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn duplicate_constraint_terms_preserve_the_original_optimum() {
+    for terms in
+        [[1e16, 1., -1e16], [1e16, -1e16, 1.], [1., 1e16, -1e16], [1., -1e16, 1e16], [-1e16, 1., 1e16], [-1e16, 1e16, 1.]]
+    {
+        let mut m = Model::default();
+        m.add_reaction(Reaction {
+            id: "x".into(),
+            lower_bound: 0.,
+            upper_bound: 2.,
+            objective_coefficient: 1.,
+            ..Default::default()
+        })
+        .unwrap();
+        m.constrain("cap", terms.map(|v| ("x", v)), ..=1.).unwrap();
+        assert_eq!(m.problem().optimize().unwrap(), 1., "{terms:?}");
+        assert_eq!(m.constraints()[0].reactions, [(0, 1.)]);
+    }
+}
+
+#[test]
+fn duplicate_terms_round_once_and_preserve_first_appearance() {
+    let mut m = Model::default();
+    for id in ["a", "b", "c"] {
+        m.add_reaction(Reaction { id: id.into(), ..Default::default() }).unwrap();
+    }
+    let tiny = f64::from_bits(1);
+    m.constrain("finite", [("c", 1e308), ("a", 1.), ("b", tiny), ("c", 1e308), ("a", -1.), ("c", -1e308)], ..=1.).unwrap();
+    assert_eq!(m.constraints()[0].reactions, [(2, 1e308), (1, tiny)]);
+    assert!(m.constrain("overflow", [("a", f64::MAX), ("a", f64::MAX)], ..=1.).is_err());
+    assert_eq!(m.constraints().len(), 1);
+}
+
+#[test]
+fn duplicate_equation_terms_are_combined_before_mutation() {
+    let mut m = Model::default();
+    m.reaction("alias", "10000000000000000 A[c] + A_c -> 10000000000000000 A[c]").unwrap();
+    assert_eq!(m.reactions()[0].metabolites, [(0, -1.)]);
+    assert!(m.reaction("bad", "B + 1e308 C + 1e308 C -> D").is_err());
+    assert_eq!(m.metabolites().len(), 1);
+    assert_eq!(m.reactions().len(), 1);
+}
+
+#[test]
+fn invalid_bounds_preserve_the_previous_bounds_and_context() {
+    let mut model = Model::default();
+    model.add_reaction(Reaction { id: "x".into(), ..Default::default() }).unwrap();
+    model.set_bounds("x", ..).unwrap();
+    for pair in [(1., 0.), (f64::NAN, 0.), (0., f64::NAN), (f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY)]
+    {
+        let err = model.set_bounds("x", pair).unwrap_err();
+        assert!(err.to_string().contains("reaction \"x\" has bounds"));
+        assert_eq!(model.problem().bounds("x").unwrap(), (f64::NEG_INFINITY, f64::INFINITY));
+    }
+}

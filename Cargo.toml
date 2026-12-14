@@ -16,7 +16,7 @@ repository = "https://github.com/cgaray/fluxome"
 # dependencies, and crates.io needs them to publish
 fluxome = { path = "crates/fluxome", version = "0.2.5" }
 # the solver
-feasible = "0.5"
+feasible = { version = "0.5", git = "https://github.com/cgaray/feasible", rev = "74f8886c872ddc7ba1c3b874be19cac16eb604ec" }
 
 # Unsafe code is refused everywhere but the HiGHS and GLPK C bridges
 # (crates/fluxome/src/solver/{highs,glpk}.rs), which allow it for themselves.

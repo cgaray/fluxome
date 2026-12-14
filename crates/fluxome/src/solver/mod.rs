@@ -208,3 +208,9 @@ impl Clone for Box<dyn LpSolver> {
 pub(crate) fn not_optimal(status: Status) -> Error {
     Error::NotOptimal(status)
 }
+
+// Both native backends require unique column indices.
+#[cfg(any(feature = "highs", feature = "glpk"))]
+fn merged_terms(terms: &[(usize, f64)]) -> Vec<(usize, f64)> {
+    crate::model::normalize(terms, "LP", "terms").expect("LP coefficients must have finite sums")
+}

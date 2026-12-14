@@ -138,3 +138,16 @@ fn unavailable_solvers_are_an_error() {
     assert_eq!("HiGHS".parse::<Solver>().unwrap(), Solver::Highs);
     assert!("gurobi".parse::<Solver>().is_err());
 }
+
+#[test]
+fn repeated_lp_terms_agree_across_backends() {
+    for solver in Solver::available() {
+        let mut lp = solver.backend().unwrap();
+        let x = lp.add_column(0., 2., 0.);
+        let terms = [(x, 1e16), (x, 1.), (x, -1e16)];
+        lp.add_row(&terms, f64::NEG_INFINITY, 1.);
+        lp.set_objective(&terms, true);
+        let sol = lp.solve().unwrap();
+        assert_eq!((sol.objective, sol.values[x]), (1., 1.), "{solver:?}");
+    }
+}

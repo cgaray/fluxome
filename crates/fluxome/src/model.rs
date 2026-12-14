@@ -399,7 +399,7 @@ impl Model {
             return Err(Error::Model(format!("duplicate reaction {:?}", reaction.id)));
         }
         self.validate_reaction(&reaction)?;
-        reaction.metabolites = normalize(reaction.metabolites, "reaction", &reaction.id)?;
+        reaction.metabolites = normalize(&reaction.metabolites, "reaction", &reaction.id)?;
         let j = self.rxn_ids.push(&reaction.id).unwrap();
         self.reactions.push(reaction);
         Ok(j)
@@ -464,7 +464,7 @@ impl Model {
             return Err(Error::Model(format!("duplicate constraint {:?}", constraint.id)));
         }
         self.validate_constraint(&constraint)?;
-        constraint.reactions = normalize(constraint.reactions, "constraint", &constraint.id)?;
+        constraint.reactions = normalize(&constraint.reactions, "constraint", &constraint.id)?;
         let k = self.constraint_ids.push(&constraint.id).unwrap();
         self.constraints.push(constraint);
         Ok(k)
@@ -696,20 +696,41 @@ pub(crate) fn check_finite(kind: &str, id: &str, what: &str, x: f64) -> Result<(
 }
 
 pub(crate) fn check_bounds(kind: &str, id: &str, lower: f64, upper: f64) -> Result<(), Error> {
-    if lower.is_nan() || upper.is_nan() || lower > upper || lower == f64::INFINITY || upper == f64::NEG_INFINITY {
-        return Err(Error::Model(format!("{kind} {id:?} has bounds [{lower}, {upper}]")));
-    }
-    Ok(())
+    feasible::validate_bounds((lower, upper))
+        .map(|_| ())
+        .map_err(|_| Error::Model(format!("{kind} {id:?} has bounds [{lower}, {upper}]")))
 }
 
-fn normalize(terms: Vec<(usize, f64)>, kind: &str, id: &str) -> Result<Vec<(usize, f64)>, Error> {
-    let mut sums = indexmap::IndexMap::with_capacity(terms.len());
-    for (index, value) in terms {
-        let sum = sums.entry(index).or_insert(0.0);
-        *sum += value;
-        check_finite(kind, id, "combined coefficient", *sum)?;
+// Keep first-appearance order. A rounded partial sum cannot be repaired
+// later, even if the solver accumulates the remaining terms exactly.
+pub(crate) fn normalize(terms: &[(usize, f64)], kind: &str, id: &str) -> Result<Vec<(usize, f64)>, Error> {
+    let groups = grouped(terms);
+    let mut result = Vec::with_capacity(groups.len());
+    for (index, (first, rest)) in groups {
+        let value = if rest.is_empty() {
+            check_finite(kind, id, "coefficient", first)?;
+            first
+        } else {
+            combined(std::iter::once(first).chain(rest), kind, id)?
+        };
+        if value != 0. {
+            result.push((index, value));
+        }
     }
-    Ok(sums.into_iter().filter(|&(_, c)| c != 0.0).collect())
+    Ok(result)
+}
+
+// Most indices occur once. Only duplicates need a separate allocation.
+pub(crate) fn grouped(terms: &[(usize, f64)]) -> indexmap::IndexMap<usize, (f64, Vec<f64>)> {
+    let mut groups = indexmap::IndexMap::<_, (f64, Vec<_>)>::with_capacity(terms.len());
+    for &(index, value) in terms {
+        groups.entry(index).and_modify(|(_, rest)| rest.push(value)).or_insert((value, Vec::new()));
+    }
+    groups
+}
+
+pub(crate) fn combined(values: impl IntoIterator<Item = f64>, kind: &str, id: &str) -> Result<f64, Error> {
+    feasible::sum_coefficients(values).map_err(|_| Error::Model(format!("{kind} {id:?} has a non-finite combined coefficient")))
 }
 
 #[cfg(test)]
