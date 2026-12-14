@@ -437,19 +437,26 @@ impl Value {
         }
     }
 
-    fn numbers(&self) -> Option<Vec<f64>> {
+    fn numbers(&self) -> Result<Option<Vec<f64>>, Error> {
         match self {
-            Value::Numeric { data, .. } => Some(data.clone()),
+            Value::Numeric { data, .. } => Ok(Some(data.clone())),
             Value::Sparse { rows, cols, .. } => {
                 let mut dense = vec![0.0; rows * cols];
-                for (j, column) in self.columns(*rows, *cols).ok()?.into_iter().enumerate() {
-                    for (i, x) in column {
-                        dense[i + j * rows] += x;
+                for (j, column) in self.columns(*rows, *cols).map_err(mat_error)?.into_iter().enumerate() {
+                    for (i, (first, rest)) in crate::model::grouped(&column) {
+                        // A single infinity can be a valid bound. Reject overflow
+                        // in a sum rather than treating the field as absent.
+                        dense[i + j * rows] = if rest.is_empty() {
+                            first
+                        } else {
+                            feasible::sum_coefficients(std::iter::once(first).chain(rest))
+                                .map_err(|_| mat_error("non-finite sparse coefficient sum"))?
+                        };
                     }
                 }
-                Some(dense)
+                Ok(Some(dense))
             }
-            _ => None,
+            _ => Ok(None),
         }
     }
 
@@ -511,9 +518,16 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn numbers(&mut self, name: &str, len: usize) -> Option<Vec<f64>> {
-        let numbers = self.get(name)?.numbers();
-        match numbers {
+    fn numeric_field(&self, name: &str) -> Result<Option<Vec<f64>>, Error> {
+        match self.get(name) {
+            Some(field) => field.numbers(),
+            None => Ok(None),
+        }
+    }
+
+    fn numbers(&mut self, name: &str, len: usize) -> Result<Option<Vec<f64>>, Error> {
+        let Some(field) = self.get(name) else { return Ok(None) };
+        Ok(match field.numbers()? {
             Some(x) if x.len() == len => Some(x),
             Some(x) => {
                 self.warnings.push(format!("{name} ignored: it has {} entries, expected {len}", x.len()));
@@ -523,11 +537,11 @@ impl<'a> Fields<'a> {
                 self.warnings.push(format!("{name} ignored: it isn't numeric"));
                 None
             }
-        }
+        })
     }
 
     fn required_numbers(&self, name: &str, len: usize) -> Result<Vec<f64>, Error> {
-        let x = self.required(name)?.numbers().ok_or_else(|| mat_error(format!("{name} isn't numeric")))?;
+        let x = self.required(name)?.numbers()?.ok_or_else(|| mat_error(format!("{name} isn't numeric")))?;
         if x.len() != len {
             return Err(mat_error(format!("{name} has {} entries, expected {len}", x.len())));
         }
@@ -751,7 +765,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
 
     // compartments
     let comps = f.get("comps").and_then(Value::texts);
-    let met_comps = if comps.is_some() { f.numbers("metComps", m) } else { None };
+    let met_comps = if comps.is_some() { f.numbers("metComps", m)? } else { None };
     let comps = comps.unwrap_or_default();
     let comp_names = f.texts("compNames", comps.len()).unwrap_or_else(|| vec![String::new(); comps.len()]);
     model.compartments =
@@ -777,7 +791,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
     // metabolites
     let names = f.texts("metNames", m);
     let formulas = f.texts("metFormulas", m);
-    let charges = if f.get("metCharges").is_some() { f.numbers("metCharges", m) } else { f.numbers("metCharge", m) };
+    let charges = if f.get("metCharges").is_some() { f.numbers("metCharges", m)? } else { f.numbers("metCharge", m)? };
     let annotations = read_annotations(f, MET_ANNOTATIONS, m);
     for (i, (id, annotation)) in met_ids.into_iter().zip(annotations).enumerate() {
         model.add_metabolite(Metabolite {
@@ -822,7 +836,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
                 .collect()
         }),
     };
-    let c = match f.numbers("c", n) {
+    let c = match f.numbers("c", n)? {
         Some(c) => c,
         None => {
             f.warnings.push("no objective (c); it is zero".into());
@@ -857,12 +871,12 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
             s if s.starts_with("min") => model.maximize = false,
             _ => f.warnings.push(format!("osenseStr {sense:?} isn't max or min; maximizing")),
         }
-    } else if let Some(&osense) = f.get("osense").and_then(Value::numbers).as_ref().and_then(|x| x.first()) {
+    } else if let Some(&osense) = f.numeric_field("osense")?.as_ref().and_then(|x| x.first()) {
         model.maximize = osense < 0.0;
     }
 
     // S v = b
-    if let Some(b) = f.numbers("b", m) {
+    if let Some(b) = f.numbers("b", m)? {
         let nonzero = b.iter().filter(|&&x| x != 0.0).count();
         if nonzero > 0 {
             f.warnings.push(format!("b is nonzero for {nonzero} metabolites; ignored, as fluxome balances them (S v = 0)"));
@@ -876,7 +890,7 @@ fn build(f: &mut Fields, var: Option<&str>, options: &MatOptions) -> Result<Mode
     }
 
     coupling(f, &mut model)?;
-    if f.get("evars").is_some() || f.get("E").and_then(Value::numbers).is_some_and(|e| e.iter().any(|&x| x != 0.0)) {
+    if f.get("evars").is_some() || f.numeric_field("E")?.is_some_and(|e| e.iter().any(|&x| x != 0.0)) {
         f.warnings.push("extra variables (E, evars) aren't supported; ignored".into());
     }
     Ok(model)
@@ -904,7 +918,7 @@ fn coupling(f: &mut Fields, model: &mut Model) -> Result<(), Error> {
             rows[i].push((j, x));
         }
     }
-    let d = f.numbers("d", k).unwrap_or_else(|| {
+    let d = f.numbers("d", k)?.unwrap_or_else(|| {
         f.warnings.push("coupling constraints: no d; taken as zero".into());
         vec![0.0; k]
     });
@@ -1275,6 +1289,14 @@ pub fn to_bytes_uncompressed(model: &Model) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_numbers_round_once_and_reject_overflow() {
+        let sparse = |data: Vec<f64>| Value::Sparse { rows: 2, cols: 1, ir: vec![0, 1, 0, 0], jc: vec![0, 4], data };
+        let values = sparse(vec![1e16, f64::INFINITY, 1., -1e16]).numbers().unwrap().unwrap();
+        assert_eq!(values, [1., f64::INFINITY]);
+        assert!(sparse(vec![f64::MAX, 1., f64::MAX, 1.]).numbers().is_err());
+    }
 
     #[test]
     fn compressed_variables_share_the_expansion_limit() {

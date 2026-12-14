@@ -188,17 +188,7 @@ impl LpSolver for HighsLp {
     }
 
     fn add_row(&mut self, terms: &[(usize, f64)], lower: f64, upper: f64) -> usize {
-        // HiGHS rejects repeated indices, so sum them first
-        let mut merged: Vec<(usize, f64)> = terms.to_vec();
-        merged.sort_by_key(|t| t.0);
-        merged.dedup_by(|b, a| {
-            if a.0 == b.0 {
-                a.1 += b.1;
-                true
-            } else {
-                false
-            }
-        });
+        let merged = super::merged_terms(terms);
         let idx: Vec<HighsInt> = merged.iter().map(|t| t.0 as HighsInt).collect();
         let val: Vec<f64> = merged.iter().map(|t| t.1).collect();
         // SAFETY: index and value arrays have the same length.
@@ -229,8 +219,8 @@ impl LpSolver for HighsLp {
 
     fn set_objective(&mut self, terms: &[(usize, f64)], maximize: bool) {
         let mut cost = vec![0.0; self.mirror.cost.len()];
-        for &(j, c) in terms {
-            cost[j] += c;
+        for (j, c) in super::merged_terms(terms) {
+            cost[j] = c;
         }
         // only change the coefficients that differ: FVA changes two
         let changed: Vec<usize> = (0..cost.len()).filter(|&j| cost[j] != self.mirror.cost[j]).collect();

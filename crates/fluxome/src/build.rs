@@ -14,7 +14,7 @@
 use feasible::IntoBounds;
 
 use crate::ids::Key;
-use crate::model::{check_bounds, check_finite};
+use crate::model::{check_bounds, check_finite, combined};
 use crate::{Compartment, Error, Metabolite, Model, Reaction};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -117,12 +117,14 @@ impl Model {
                 Some((id, c)) if self.metabolite_index(&written).is_none() => (id, Some(c)),
                 _ => (written, None),
             };
-            let (_, total) = terms.entry(met).or_insert((compartment, 0.0));
-            *total += coef;
-            check_finite("reaction", id, "combined coefficient", *total)?;
+            terms.entry(met).or_insert_with(|| (compartment, Vec::new())).1.push(coef);
         }
+        let terms = terms
+            .into_iter()
+            .map(|(met, (compartment, values))| Ok((met, compartment, combined(values, "reaction", id)?)))
+            .collect::<Result<Vec<_>, Error>>()?;
         let mut metabolites = Vec::with_capacity(terms.len());
-        for (met, (compartment, coef)) in terms {
+        for (met, compartment, coef) in terms {
             let i = match self.metabolite_index(&met) {
                 Some(i) => i,
                 None => {
