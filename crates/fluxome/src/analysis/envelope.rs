@@ -149,10 +149,10 @@ impl Envelope<'_> {
             .zip(minima.iter().zip(maxima))
             .map(|(x, (lo, hi))| EnvelopePoint {
                 x,
-                min: lo.as_ref().map(|s| s.0),
-                max: hi.as_ref().map(|s| s.0),
-                carbon_yield_min: lo.as_ref().and_then(|s| s.1.flatten()),
-                carbon_yield_max: hi.as_ref().and_then(|s| s.1.flatten()),
+                min: lo.objective(),
+                max: hi.objective(),
+                carbon_yield_min: lo.into_details().flatten(),
+                carbon_yield_max: hi.into_details().flatten(),
             })
             .collect();
         Ok(EnvelopeResult { target, x, axes, carbon_sources, points, ids: model.reaction_ids().clone() })
@@ -193,11 +193,8 @@ impl PhasePlane<'_> {
             .into_iter()
             .zip(solves)
             .map(|(v, s)| {
-                let (objective, (slopes, shadow_prices)) = match s {
-                    Some((z, Some(duals))) => (Some(z), duals),
-                    Some((z, None)) => (Some(z), ([f64::NAN; 2], Vec::new())),
-                    None => (None, ([f64::NAN; 2], Vec::new())),
-                };
+                let objective = s.objective();
+                let (slopes, shadow_prices) = s.into_details().unwrap_or(([f64::NAN; 2], Vec::new()));
                 PhasePoint { x: [v[0], v[1]], objective, slopes, shadow_prices }
             })
             .collect();
@@ -261,11 +258,32 @@ fn zeroed(v: f64) -> f64 {
     if v.abs() < ZERO { 0.0 } else { v }
 }
 
+#[derive(Clone, Copy)]
+enum ScanPoint<T> {
+    Infeasible,
+    Unbounded { maximize: bool },
+    Optimal { objective: f64, details: T },
+}
+
+impl<T> ScanPoint<T> {
+    fn objective(&self) -> Option<f64> {
+        match self {
+            Self::Infeasible => None,
+            Self::Unbounded { maximize } => Some(if *maximize { f64::INFINITY } else { f64::NEG_INFINITY }),
+            Self::Optimal { objective, .. } => Some(*objective),
+        }
+    }
+
+    fn into_details(self) -> Option<T> {
+        match self {
+            Self::Optimal { details, .. } => Some(details),
+            Self::Infeasible | Self::Unbounded { .. } => None,
+        }
+    }
+}
+
 /// Optimizes `objective` at every grid point, once per sense in `senses`
-/// (`true` maximizes); results are by sense, then by point. A point is
-/// `None` if infeasible, its value infinite (and no details) if unbounded,
-/// and otherwise its optimum and `details` of the solution.
-#[allow(clippy::type_complexity)]
+/// (`true` maximizes); results are by sense, then by point.
 fn scan<T: Send>(
     p: &mut FluxProblem,
     x: &[usize],
@@ -273,7 +291,7 @@ fn scan<T: Send>(
     objective: &[(usize, f64)],
     senses: &[bool],
     details: impl Fn(&Solution) -> T + Sync,
-) -> Result<Vec<Option<(f64, Option<T>)>>, Error> {
+) -> Result<Vec<ScanPoint<T>>, Error> {
     // solve once so the threads' copies start from a basis
     p.set_column_objective(objective, senses[0]);
     let _ = p.solve();
@@ -287,9 +305,9 @@ fn scan<T: Send>(
         }
         p.set_column_objective(objective, maximize);
         match p.solve() {
-            Ok(sol) => Ok(Some((zeroed(sol.objective), Some(details(&sol))))),
-            Err(e) if e.is_infeasible() => Ok(None),
-            Err(e) if e.is_unbounded() => Ok(Some((if maximize { f64::INFINITY } else { f64::NEG_INFINITY }, None))),
+            Ok(sol) => Ok(ScanPoint::Optimal { objective: zeroed(sol.objective), details: details(&sol) }),
+            Err(e) if e.is_infeasible() => Ok(ScanPoint::Infeasible),
+            Err(e) if e.is_unbounded() => Ok(ScanPoint::Unbounded { maximize }),
             Err(e) => Err(e),
         }
     })
