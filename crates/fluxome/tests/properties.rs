@@ -222,7 +222,7 @@ proptest! {
 
     // Reference constraints by name independently of the model's numeric slots.
     #[test]
-    fn edits_keep_references(steps in prop::collection::vec((0..10u8, 0..8u8, 0..8u8), 32..129)) {
+    fn edits_keep_references(steps in prop::collection::vec((0..13u8, 0..8u8, 0..8u8), 32..129)) {
         let mut m = Model::default();
         let mut ids = Vec::<String>::new();
         let mut links = Vec::<(String, Vec<String>)>::new();
@@ -240,9 +240,13 @@ proptest! {
                     ids.retain(|x| x != &id);
                     for (_, names) in &mut links { names.retain(|x| x != &id); }
                 }
-                3 => {
-                    if let Some(i) = pos && !ids.contains(&other) {
-                        m.reactions_mut()[i].id = other.clone();
+                3 | 9 => {
+                    let available = id == other || !ids.contains(&other);
+                    if op == 9 {
+                        prop_assert_eq!(m.rename_reaction(&id, &other).is_ok(), pos.is_some() && available);
+                    }
+                    if let Some(i) = pos && available {
+                        if op == 3 { m.reactions_mut()[i].id = other.clone(); }
                         ids[i] = other.clone();
                         for (_, names) in &mut links {
                             for name in names.iter_mut().filter(|x| **x == id) { name.clone_from(&other); }
@@ -273,6 +277,19 @@ proptest! {
                 }
                 8 => {
                     m = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+                }
+                10 => {
+                    if !ids.is_empty() {
+                        let n = ids.len();
+                        ids.rotate_left(a as usize % n);
+                        ids[..=b as usize % n].reverse();
+                    }
+                    m.reorder_reactions(&ids).unwrap();
+                }
+                11 => {
+                    let mut invalid = ids.clone();
+                    invalid.push(id);
+                    prop_assert!(m.reorder_reactions(invalid).is_err());
                 }
                 _ => {
                     let expected = links.iter().any(|(key, _)| key == &id);

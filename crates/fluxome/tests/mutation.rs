@@ -87,3 +87,52 @@ fn invalid_reference_cannot_interrupt_removal_halfway() {
     assert_eq!(m.reaction_index("first"), Some(0));
     assert_eq!(m.num_reactions(), 2);
 }
+
+#[test]
+fn checked_edits_preserve_links_across_round_trips() {
+    let mut m = fixture();
+    m.constrain("other", [("second", 3.)], ..=2.).unwrap();
+    m.reorder_reactions(["second", "first"]).unwrap();
+    m.reorder_metabolites([2, 0, 1]).unwrap();
+    m.reorder_genes(["y", "z", "x"]).unwrap();
+    m.reorder_constraints([1, 0]).unwrap();
+    m.rename_reaction("first", "renamed").unwrap();
+    m.rename_gene(2, "new").unwrap();
+    m.rename_metabolite("a", "start").unwrap();
+    m.rename_constraint("link", "cap").unwrap();
+    m.rename_constraint("cap", "cap").unwrap();
+
+    let copy = io::json::parse(&io::json::to_string(&m).unwrap()).unwrap();
+    for model in [&m, &copy] {
+        model.validate().unwrap();
+        assert_eq!(model.reaction_index("first"), None);
+        assert_eq!(model.reaction_index("renamed"), Some(1));
+        assert_eq!(model.constraint_index("cap"), Some(1));
+        assert_eq!(model.constraints()[1].reactions, [(1, 2.)]);
+        assert_eq!(model.constraints()[0].reactions, [(0, 3.)]);
+        assert_eq!(model.gene_rule(1), "new and (y or z)");
+        assert_eq!(model.equation(1).unwrap(), "start -> b");
+    }
+}
+
+#[test]
+fn rejected_edits_leave_items_indexes_and_links_unchanged() {
+    let mut m = fixture();
+    let before = io::json::to_string(&m).unwrap();
+    type Edit = fn(&mut Model) -> Result<(), fluxome::Error>;
+    let edits: &[Edit] = &[
+        |m| m.rename_reaction("first", "second"),
+        |m| m.rename_gene("absent", "new"),
+        |m| m.rename_metabolite(3, "new"),
+        |m| m.rename_constraint(1, "new"),
+        |m| m.reorder_reactions(["second", "second"]),
+        |m| m.reorder_metabolites(["b", "c"]),
+        |m| m.reorder_genes([1, 0, 3]),
+        |m| m.reorder_constraints(["link", "absent"]),
+    ];
+    for edit in edits {
+        assert!(edit(&mut m).is_err());
+        m.validate().unwrap();
+        assert_eq!(io::json::to_string(&m).unwrap(), before);
+    }
+}
