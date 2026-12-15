@@ -33,6 +33,17 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Reject assertions stripped by optimized Python in standalone scripts
+        run: |
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+
+          for path in Path("scripts").rglob("*.py"):
+              for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+                  if isinstance(node, ast.Assert):
+                      raise SystemExit(f"{path}:{node.lineno}: Python -O removes assert")
+          PY
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked
       # the Python bindings compile only with this feature
@@ -48,7 +59,7 @@ jobs:
         run: |
           cargo build --release --locked -p fluxome-cli
           fx=target/release/fluxome; data=crates/fluxome/tests/data
-          python3 scripts/test-cli-io.py "$fx"
+          python3 -O scripts/test-cli-io.py "$fx"
           python3 -O crates/fluxome-py/bench/test_reporting.py
           growth=$($fx fba $data/e_coli_core.json | awk -F'\t' '$1 == "# objective" { print $2 }')
           awk -v z="$growth" 'BEGIN { exit !(z > 0.87392 && z < 0.87393) }'
@@ -58,13 +69,13 @@ jobs:
           grep -q 'did you mean "PGK"' err.txt
           if $fx delete $data/e_coli_core.json --threshold nan 2> err.txt; then exit 1; fi
           grep -q 'not a finite number' err.txt
-          $fx --json convert $data/e_coli_core.json core.xml | python3 -c 'import json, sys; assert json.load(sys.stdin)["reactions"] == 95'
+          $fx --json convert $data/e_coli_core.json core.xml | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["reactions"] != 95)'
 
       - name: Independent file readers
         run: |
           python3 -m venv .compat
           .compat/bin/pip install cobra==0.32.1 scipy jsonschema
-          .compat/bin/python scripts/test-compatibility.py target/release/fluxome
+          .compat/bin/python -O scripts/test-compatibility.py target/release/fluxome
 
   windows-file-safety:
     outputs:

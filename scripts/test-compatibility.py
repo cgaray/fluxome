@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,8 @@ import jsonschema
 import libsbml
 from cobra import io
 from scipy.io import loadmat
+
+checks = unittest.TestCase()
 
 cli = Path(sys.argv[1]).resolve()
 schema = json.loads(Path(io.__file__).with_name("schema_v1.json").read_text())
@@ -26,20 +29,20 @@ def check(path, direction="max"):
         jsonschema.validate(json.loads(path.read_text()), schema)
     elif ext == "mat":
         fields = loadmat(path, simplify_cells=True)["example"]
-        assert fields["metCharges"].tolist() == [-1, 0]
+        checks.assertEqual(fields["metCharges"].tolist(), [-1, 0])
     else:
         doc = libsbml.readSBML(str(path))
         doc.checkConsistency()
         errors = [doc.getError(i) for i in range(doc.getNumErrors())]
-        assert not [e for e in errors if e.getSeverity() >= libsbml.LIBSBML_SEV_ERROR], doc.getErrorLog().toString()
+        checks.assertFalse([e for e in errors if e.getSeverity() >= libsbml.LIBSBML_SEV_ERROR], doc.getErrorLog().toString())
     model = formats[ext][1](str(path))
-    assert (model.id, model.name) == ("example", "A & B")
-    assert model.compartments == {"c": "cell"}
-    assert [(m.id, m.name, m.charge) for m in model.metabolites] == [("x_c", "café", -1), ("y_c", "Y", 0)]
+    checks.assertEqual((model.id, model.name), ("example", "A & B"))
+    checks.assertEqual(model.compartments, {"c": "cell"})
+    checks.assertEqual([(m.id, m.name, m.charge) for m in model.metabolites], [("x_c", "café", -1), ("y_c", "Y", 0)])
     row, = model.reactions
-    assert (row.id, row.name, row.bounds) == ("row-1", "row", (0, 1000))
-    assert {m.id: v for m, v in row.metabolites.items()} == {"x_c": -2, "y_c": 1}
-    assert row.objective_coefficient == 1 and model.objective_direction == direction
+    checks.assertEqual((row.id, row.name, row.bounds), ("row-1", "row", (0, 1000)))
+    checks.assertEqual({m.id: v for m, v in row.metabolites.items()}, {"x_c": -2, "y_c": 1})
+    checks.assertTrue(row.objective_coefficient == 1 and model.objective_direction == direction)
 
 
 model = cobra.Model("example")
@@ -70,9 +73,9 @@ with TemporaryDirectory() as directory:
         dest = root / f"min.{target}"
         result = subprocess.run([cli, "convert", src, dest, "--minimize"], check=True, capture_output=True, text=True)
         if target == "json":
-            assert "may maximize" in result.stderr
-            assert json.loads(dest.read_text())["objective_direction"] == "min"
-            assert io.load_json_model(str(dest)).objective_direction == "max"  # COBRApy 0.32.1
+            checks.assertIn("may maximize", result.stderr)
+            checks.assertEqual(json.loads(dest.read_text())["objective_direction"], "min")
+            checks.assertEqual(io.load_json_model(str(dest)).objective_direction, "max")  # COBRApy 0.32.1
         else:
             check(dest, "min")
 
@@ -84,13 +87,13 @@ with TemporaryDirectory() as directory:
     src.write_text(json.dumps(data))
     mat = root / "partial.mat.gz"
     result = subprocess.run([cli, "--json", "convert", src, mat], capture_output=True, text=True, check=True)
-    assert json.loads(result.stdout)["wrote"] == str(mat)
-    assert "note fields: 1, unsupported annotation fields: 1" in result.stderr
+    checks.assertEqual(json.loads(result.stdout)["wrote"], str(mat))
+    checks.assertIn("note fields: 1, unsupported annotation fields: 1", result.stderr)
     back = root / "back.json"
     subprocess.run([cli, "convert", mat, back], check=True)
     x, y = json.loads(back.read_text())["metabolites"]
-    assert x["charge"] == -1 and "charge" not in y
-    assert "notes" not in x and x["annotation"] == {"hmdb": "b"}
+    checks.assertTrue(x["charge"] == -1 and "charge" not in y)
+    checks.assertTrue("notes" not in x and x["annotation"] == {"hmdb": "b"})
 
     # Compare file-level metadata to what independent writers and readers see.
     model.annotation = {"pubmed": ["12345", "67890"]}
@@ -101,8 +104,8 @@ with TemporaryDirectory() as directory:
         subprocess.run([cli, "convert", src, dest], check=True)
         check(dest)
         back = formats[target][1](str(dest))
-        assert back.notes == model.notes
-        assert back.annotation == model.annotation
+        checks.assertEqual(back.notes, model.notes)
+        checks.assertEqual(back.annotation, model.annotation)
 
     # A model ID and compartment can collide with generated reaction/species IDs.
     data = json.loads((root / "meta.json").read_text())
@@ -116,4 +119,4 @@ with TemporaryDirectory() as directory:
     subprocess.run([cli, "convert", src, dest], check=True)
     doc = libsbml.readSBML(str(dest))
     doc.checkConsistency()
-    assert doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR) == 0, doc.getErrorLog().toString()
+    checks.assertEqual(doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR), 0, doc.getErrorLog().toString())
