@@ -139,3 +139,29 @@ fn reversed_exchanges_import_forwards() {
     let fewest = m.minimal_medium().growth(2.0).minimize_components().run().unwrap();
     assert_eq!(fewest.len(), 2);
 }
+
+#[test]
+fn unbounded_and_infeasible_grid_points_are_distinct() {
+    let mut model = Model::default();
+    for id in ["x", "y", "z"] {
+        model.add_reaction(fluxome::Reaction { id: id.into(), ..Default::default() }).unwrap();
+    }
+    // Only diagonal points are feasible. The independent objective has no bounds.
+    model.set_bounds("x", 0.0..=1.0).unwrap();
+    model.set_bounds("y", 0.0..=1.0).unwrap();
+    model.constrain("equal", [("x", 1.0), ("y", -1.0)], 0.0..=0.0).unwrap();
+    model.set_bounds("z", ..).unwrap();
+    model.maximize("z").unwrap();
+
+    let envelope = model.envelope("z").x(["x", "y"]).points(2).run().unwrap();
+    let plane = model.phase_plane("x", "y").points(2).run().unwrap();
+    for (k, feasible) in [true, false, false, true].into_iter().enumerate() {
+        let point = &envelope[k];
+        assert_eq!(point.min, feasible.then_some(f64::NEG_INFINITY));
+        assert_eq!(point.max, feasible.then_some(f64::INFINITY));
+        assert_eq!((point.carbon_yield_min, point.carbon_yield_max), (None, None));
+        assert_eq!(plane[k].objective, point.max);
+        assert!(plane[k].slopes.iter().all(|v| v.is_nan()));
+        assert!(plane[k].shadow_prices.is_empty());
+    }
+}

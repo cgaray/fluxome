@@ -29,6 +29,50 @@ impl Ids {
         inserted.then_some(i)
     }
 
+    // Key is public, so a custom implementation may return an invalid index.
+    fn edit_index(&self, key: impl Key) -> Result<usize, Error> {
+        self.require(key)?.resolve(self)
+    }
+
+    pub(crate) fn rename(&mut self, key: impl Key, name: &str) -> Result<usize, Error> {
+        let i = self.edit_index(key)?;
+        self.ids.replace_index(i, Arc::from(name)).map_err(|_| Error::Model(format!("duplicate {} {name:?}", self.kind)))?;
+        Ok(i)
+    }
+
+    /// Apply a complete order to the items and index, returning old-to-new
+    /// positions for references. Resolve every key against the original order.
+    pub(crate) fn reorder<T, K: Key>(
+        &mut self,
+        items: &mut [T],
+        order: impl IntoIterator<Item = K>,
+    ) -> Result<Vec<usize>, Error> {
+        let mut positions = vec![usize::MAX; self.len()];
+        for (new, key) in order.into_iter().enumerate() {
+            let old = self.edit_index(key)?;
+            if positions[old] != usize::MAX {
+                return Err(Error::Model(format!("duplicate {} {:?} in order", self.kind, self.id(old))));
+            }
+            positions[old] = new;
+        }
+        if let Some(i) = positions.iter().position(|&p| p == usize::MAX) {
+            return Err(Error::Model(format!("missing {} {:?} in order", self.kind, self.id(i))));
+        }
+
+        // Each swap puts one item in its final slot. Carry its destination
+        // along with the item and keep the original map for the caller.
+        let mut destinations = positions.clone();
+        for i in 0..destinations.len() {
+            while destinations[i] != i {
+                let j = destinations[i];
+                items.swap(i, j);
+                self.ids.swap_indices(i, j);
+                destinations.swap(i, j);
+            }
+        }
+        Ok(positions)
+    }
+
     /// What these are ids of: `"reaction"`, `"gene"`, ...
     pub fn kind(&self) -> &'static str {
         self.kind

@@ -267,7 +267,8 @@ impl Model {
     /// [`Model::add_reaction`] and [`Model::remove_reactions`], which keep
     /// the indices that refer to them right. Changed ids take effect when the
     /// returned value is dropped. Reordering keeps references attached to
-    /// their IDs. Rename and reorder in separate edits if changing multiple IDs.
+    /// their IDs. Prefer [`Model::rename_reaction`] and [`Model::reorder_reactions`]
+    /// for checked edits that return errors before making changes.
     ///
     /// # Panics
     ///
@@ -294,6 +295,73 @@ impl Model {
     /// The constraints, to change their fields; see [`Model::reactions_mut`].
     pub fn constraints_mut(&mut self) -> ItemsMut<'_, Constraint> {
         ItemsMut { links: Links::None, items: &mut self.constraints, ids: &mut self.constraint_ids, id_mut: |item| &mut item.id }
+    }
+
+    /// Rename a reaction without moving it. An unknown key or duplicate ID leaves the model unchanged.
+    pub fn rename_reaction(&mut self, key: impl Key, name: impl Into<String>) -> Result<(), Error> {
+        let name = name.into();
+        let i = self.rxn_ids.rename(key, &name)?;
+        self.reactions[i].id = name;
+        Ok(())
+    }
+
+    /// List every reaction once, by ID or original index, in the desired order.
+    /// References follow the items. Invalid orders leave the model unchanged.
+    pub fn reorder_reactions<K: Key>(&mut self, order: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        self.validate()?;
+        let positions = self.rxn_ids.reorder(&mut self.reactions, order)?;
+        Links::Reactions(&mut self.constraints).remap(&positions);
+        Ok(())
+    }
+
+    /// Rename a metabolite without moving it. An unknown key or duplicate ID leaves the model unchanged.
+    pub fn rename_metabolite(&mut self, key: impl Key, name: impl Into<String>) -> Result<(), Error> {
+        let name = name.into();
+        let i = self.met_ids.rename(key, &name)?;
+        self.metabolites[i].id = name;
+        Ok(())
+    }
+
+    /// List every metabolite once, by ID or original index, in the desired order.
+    /// References follow the items. Invalid orders leave the model unchanged.
+    pub fn reorder_metabolites<K: Key>(&mut self, order: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        self.validate()?;
+        let positions = self.met_ids.reorder(&mut self.metabolites, order)?;
+        Links::Metabolites(&mut self.reactions).remap(&positions);
+        Ok(())
+    }
+
+    /// Rename a gene without moving it. An unknown key or duplicate ID leaves the model unchanged.
+    pub fn rename_gene(&mut self, key: impl Key, name: impl Into<String>) -> Result<(), Error> {
+        let name = name.into();
+        let i = self.gene_ids.rename(key, &name)?;
+        self.genes[i].id = name;
+        Ok(())
+    }
+
+    /// List every gene once, by ID or original index, in the desired order.
+    /// References follow the items. Invalid orders leave the model unchanged.
+    pub fn reorder_genes<K: Key>(&mut self, order: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        self.validate()?;
+        let positions = self.gene_ids.reorder(&mut self.genes, order)?;
+        Links::Genes(&mut self.reactions).remap(&positions);
+        Ok(())
+    }
+
+    /// Rename a constraint without moving it. An unknown key or duplicate ID leaves the model unchanged.
+    pub fn rename_constraint(&mut self, key: impl Key, name: impl Into<String>) -> Result<(), Error> {
+        let name = name.into();
+        let i = self.constraint_ids.rename(key, &name)?;
+        self.constraints[i].id = name;
+        Ok(())
+    }
+
+    /// List every constraint once, by ID or original index, in the desired order.
+    /// References follow the items. Invalid orders leave the model unchanged.
+    pub fn reorder_constraints<K: Key>(&mut self, order: impl IntoIterator<Item = K>) -> Result<(), Error> {
+        self.validate()?;
+        self.constraint_ids.reorder(&mut self.constraints, order)?;
+        Ok(())
     }
 
     /// Sets a reaction's flux bounds: `0.0..=10.0`, `..=5.0`, `-1000.0..`,

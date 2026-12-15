@@ -16,14 +16,32 @@ fluxome uses the [feasible](https://github.com/cgaray/feasible) solver from crat
 ## Checks
 
 ```sh
-git config core.hooksPath .githooks   # once per clone
-cargo test --release                  # tests are slow in debug builds
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt -p fluxome -p fluxome-cli
+cargo install typos-cli --locked      # once, if typos is missing
+git config core.hooksPath .githooks   # opt in once per clone
+python3 scripts/check.py              # run both hook stages
+cargo test --workspace --release --locked
 mdbook build book                     # or: mdbook serve book --open
 ```
 
-The hooks run `cargo fmt --check` and [typos](https://github.com/crate-ci/typos) (if installed) on commit, and clippy on push. CI runs the same checks on Linux, plus the tests, the examples, the Python tests, the HiGHS and GLPK builds, and a check on the minimum Rust version (1.88). Once a week it also tests with every crate updated to its newest compatible version. The release workflow builds and smoke-tests on Linux, macOS and Windows.
+Run `python3 scripts/check.py pre-commit` for Python script checks, workspace
+formatting and spelling. Run `python3 scripts/check.py pre-push` for locked
+Clippy checks on the workspace and the Python bindings. CI runs both stages
+on Linux and tests the optional HiGHS and GLPK backends separately.
+CI also runs the examples, Python tests and minimum Rust version check (1.88).
+A weekly job tests the newest compatible dependencies. Release smoke tests
+cover Linux, macOS and Windows.
+
+## File verification
+
+Run `python3 scripts/verify.py io` on macOS or Linux for file safety and the
+JSON, MAT and SBML conversion matrix. The driver builds the locked release CLI
+and installs independent readers with uv or a local Python virtual environment.
+Use `--case missing-charge` for the compressed MAT round trip or
+`--case write-failure` for the Unix file-safety suite.
+
+Each run prints its directory under `target/verify/io/`. Start with `report.md`.
+For conversion failures, inspect the first mismatch in `semantic-diff.json`
+or the reader traceback in `readers.log`. CI retains the files for seven days.
 
 ## Python bindings
 

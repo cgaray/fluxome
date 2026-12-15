@@ -6,7 +6,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
+
+checks = unittest.TestCase()
 
 
 def limit_output():
@@ -26,18 +29,18 @@ with tempfile.TemporaryDirectory() as directory:
         # Include in-place conversion, where a partial write would destroy the input.
         src = dest if suffix.startswith("json") else source
         result = subprocess.run([cli, "convert", src, dest], capture_output=True, preexec_fn=limit_output)
-        assert result.returncode == 1 and b"File too large" in result.stderr, result
-        assert dest.read_bytes() == original
+        checks.assertTrue(result.returncode == 1 and b"File too large" in result.stderr, result)
+        checks.assertEqual(dest.read_bytes(), original)
         dest.unlink()
-        assert list(root.iterdir()) == [source]
+        checks.assertEqual(list(root.iterdir()), [source])
 
 result = subprocess.run([cli, "convert", b"bad\xff.json", "--json"], capture_output=True)
-assert result.returncode == 2 and json.loads(result.stdout)["error"]["kind"] == "usage"
+checks.assertTrue(result.returncode == 2 and json.loads(result.stdout)["error"]["kind"] == "usage")
 reader, writer = os.pipe()
 os.close(reader)
 with os.fdopen(writer, "wb") as closed_pipe:
     result = subprocess.run([cli, "unknown", "--json"], stdout=closed_pipe, stderr=subprocess.PIPE)
-    assert result.returncode == 2, result
+    checks.assertEqual(result.returncode, 2, result)
 
 # An existing file keeps its access mode even under a stricter creation mask.
 with tempfile.TemporaryDirectory() as directory:
@@ -45,4 +48,4 @@ with tempfile.TemporaryDirectory() as directory:
     path.write_text('{"id":"test","metabolites":[],"reactions":[],"genes":[]}')
     path.chmod(0o664)
     subprocess.run([cli, "convert", path, path], check=True, umask=0o077)
-    assert path.stat().st_mode & 0o777 == 0o664
+    checks.assertEqual(path.stat().st_mode & 0o777, 0o664)

@@ -17,12 +17,18 @@ The lists are read-only slices. To change values in place, use `reactions_mut()`
 ```rust,noplayground
 model.set_bounds("EX_o2_e", 0.0..)?;                 // checked: Err for lower > upper
 model.reactions_mut()[j].name = "glucokinase".into();
-model.reactions_mut()[j].id = "GLK".into();          // lookups follow the new id
+model.rename_reaction(j, "GLK")?;                    // duplicate IDs return an error
 ```
 
-When you reorder reactions, metabolites or genes, Fluxome updates internal references when the edit ends. For example, after `model.reactions_mut().reverse()`, each constraint still refers to the same reaction IDs. Look up any numeric positions you saved before the reorder again.
+Use `model.reorder_reactions((0..model.num_reactions()).rev())?` to reverse the reaction list.
+Supply each ID or original index exactly once. Constraints follow their reactions.
+Look up saved numeric positions again after a reorder. Metabolites, genes and
+constraints have corresponding rename and reorder methods. Failed requests leave
+the model unchanged.
 
-**Finish a reorder before renaming multiple IDs.** Within one edit, references follow IDs that still exist. Fluxome pairs the remaining old and new names in list order. Duplicate IDs panic when the edit ends. Use the add and remove methods to change the size of a list.
+Direct edits through mutable slices still reconcile IDs when the edit ends.
+Finish a reorder before renaming multiple IDs this way. Duplicate IDs panic
+when the slice guard is dropped. Use the add and remove methods to change list size.
 
 After direct field edits, call `model.validate()?` in Rust or `model.validate()` in Python. This checks IDs, references, bounds and coefficients without solving. Readers, writers, quality checks and solver construction use the same check. Direct edits can leave invalid data in memory. Validation reports the first error without changing the model.
 
