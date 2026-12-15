@@ -25,6 +25,18 @@ mdbook build book                     # or: mdbook serve book --open
 
 The hooks run `cargo fmt --check` and [typos](https://github.com/crate-ci/typos) (if installed) on commit, and clippy on push. CI runs the same checks on Linux, plus the tests, the examples, the Python tests, the HiGHS and GLPK builds, and a check on the minimum Rust version (1.88). Once a week it also tests with every crate updated to its newest compatible version. The release workflow builds and smoke-tests on Linux, macOS and Windows.
 
+## File verification
+
+Run `python3 scripts/verify.py io` on macOS or Linux for file safety and the
+JSON, MAT and SBML conversion matrix. The driver builds the locked release CLI
+and installs independent readers with uv or a local Python virtual environment.
+Use `--case missing-charge` for the compressed MAT round trip or
+`--case write-failure` for the Unix file-safety suite.
+
+Each run prints its directory under `target/verify/io/`. Start with `report.md`.
+For conversion failures, inspect the first mismatch in `semantic-diff.json`
+or the reader traceback in `readers.log`. CI retains the files for seven days.
+
 ## Python bindings
 
 ```sh
