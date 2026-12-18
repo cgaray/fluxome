@@ -106,3 +106,15 @@ fn tsv_preserves_tabs_quotes_and_line_breaks() {
     assert_eq!(rows.next().unwrap().unwrap(), ["metabolite", "demo", name, ""][..]);
     assert!(rows.next().is_none());
 }
+
+#[test]
+fn show_preserves_repeated_ids_and_membership_order() {
+    let out = fluxome(&["--json", "show", MODEL, "atp_c,b1779,PFK,atp_c"]);
+    assert!(out.status.success());
+    let items = &json(&out)["items"];
+    assert_eq!(items[0], items[3]);
+    assert_eq!(items[1]["reactions"], serde_json::json!(["GAPD"]));
+    assert!(items[2].get("reactions").is_none());
+    let single = fluxome(&["--json", "show", MODEL, "atp_c"]);
+    assert_eq!(items[0], json(&single)["items"][0]);
+}
