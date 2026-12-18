@@ -1,0 +1,31 @@
+[package]
+name = "fluxome-mcp"
+description = "Model Context Protocol server for fluxome"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme = "README.md"
+# not on crates.io until the tool set settles
+publish = false
+
+[[bin]]
+name = "fluxome-mcp"
+path = "src/main.rs"
+
+[dependencies]
+fluxome.workspace = true
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
+
+[features]
+highs = ["fluxome/highs"]
+glpk = ["fluxome/glpk"]
+
+[lints]
+workspace = true
