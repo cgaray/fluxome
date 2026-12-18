@@ -12,6 +12,11 @@ on:
 
 jobs:
   claude-review:
+    # Dependabot and fork PRs get no repository secrets, so the review would
+    # fail for want of CLAUDE_CODE_OAUTH_TOKEN; skip it for them.
+    if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     # Optional: Filter by PR author
     # if: |
     #   github.event.pull_request.user.login == 'external-contributor' ||
